@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  /* Velo.ai Cool Alabaster & Iconic Royal Blue Design System */
+  --bg-canvas: #f5f7fb;
+  --page-gradient: linear-gradient(135deg, #f3f5fa 0%, #f6f8fc 50%, #f8fafd 100%);
+  --bg-surface: #ffffff;
+  --bg-subtle: #f8fafc;
+  --bg-tint: #eff6ff;
+  --bg-tint-hover: #dbeafe;
+  --bg-navy: #0f172a;
+  --bg-obsidian: #0b1120;
+  --bg-obsidian-elevated: #131c31;
+  --border-cool: #e5ebf3;
+  --border-strong: #d7e0ec;
+  --ink-primary: #0f172a;
+  --ink-secondary: #475569;
+  --ink-muted: #64748b;
+  --accent-brand: #2563eb;
+  --accent-brand-dark: #1d4ed8;
+  --accent-brand-soft: #60a5fa;
+  --accent-glow: rgba(37, 99, 235, 0.16);
+  --accent-amber: #f59e0b;
+  --accent-success: #10b981;
+  --accent-danger: #ef4444;
+}
+
+@layer base {
+  * {
+    border-color: var(--border-cool);
+  }
+
+  html,
+  body {
+    background: var(--page-gradient);
+    background-attachment: fixed;
+    color: var(--ink-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature airy Velo light cards with crisp 1px cool border & subtle ambient depth */
+.velo-card {
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 20px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.025),
+    0 6px 20px -4px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+/* Signature Midnight Navy / Obsidian spotlight card matching Velo.ai dark surface */
+.velo-card-dark {
+  background: linear-gradient(160deg, #0f172a 0%, #0b1120 100%);
+  color: #f8fafc;
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  border-radius: 20px;
+  box-shadow:
+    0 12px 32px -12px rgba(15, 23, 42, 0.48),
+    0 0 24px -8px rgba(37, 99, 235, 0.2);
+}
+
+.velo-pill-active {
+  background-color: var(--accent-brand);
+  color: #ffffff;
+  box-shadow: 0 4px 12px -2px rgba(37, 99, 235, 0.32);
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--accent-brand);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* Subtle cool slate scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.58);
+}

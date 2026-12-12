@@ -1,0 +1,383 @@
+"use client";
+
+import React, { useState, useMemo } from "react";
+import { Plus, Download } from "lucide-react";
+import { useOMS } from "@/lib/store";
+import { cn, formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
+import { Button, Input, Select } from "@/components/ui/primitives";
+import { downloadExcelSheet } from "@/lib/excel";
+import type { Expense, OtherIncome } from "@/types/oms";
+
+const PERIOD_TABS = [
+  "Daily",
+  "Weekly",
+  "Monthly",
+  "3 months (Quarterly)",
+  "6 months (Half yearly)",
+  "Yearly",
+] as const;
+
+export default function ProfitAndLossPage() {
+  const {
+    orders,
+    expenses,
+    otherIncome,
+    bankAccounts,
+    activeBranchId,
+    addExpense,
+    addOtherIncome,
+    notify,
+  } = useOMS();
+
+  const [period, setPeriod] = useState<(typeof PERIOD_TABS)[number]>("Monthly");
+  const [fromDate, setFromDate] = useState("2026-12-01");
+  const [toDate, setToDate] = useState("2026-12-12");
+
+  // Quick-log Income & Expense states
+  const [expCat, setExpCat] = useState<Expense["category"]>("Meta / Facebook Ads");
+  const [expDesc, setExpDesc] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [expBankId, setExpBankId] = useState(bankAccounts[0]?.id || "bank-1");
+
+  const [incCat, setIncCat] = useState<OtherIncome["category"]>("Commission");
+  const [incDesc, setIncDesc] = useState("");
+  const [incAmount, setIncAmount] = useState("");
+  const [incBankId, setIncBankId] = useState(bankAccounts[0]?.id || "bank-1");
+
+  const validOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          !o.isDraft &&
+          o.status !== "Canceled" &&
+          o.status !== "Return Received" &&
+          (activeBranchId === "all" || o.branchId === activeBranchId)
+      ),
+    [orders, activeBranchId]
+  );
+
+  const summary = useMemo(() => {
+    const orderTotal = validOrders.reduce((s, o) => s + o.total, 0);
+    const productCost = validOrders.reduce((s, o) => s + o.productCost, 0);
+    const deliveryCost = validOrders.reduce((s, o) => s + o.deliveryFee, 0);
+    const grossProfit = orderTotal - productCost - deliveryCost;
+    const totalOtherIncome = otherIncome.reduce((s, i) => s + i.amount, 0);
+    const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
+    const netProfit = grossProfit + totalOtherIncome - totalExpenses;
+    const paymentsReceived = validOrders.reduce((s, o) => s + o.paidAmount, 0);
+    const depositsReceived = validOrders
+      .filter((o) => o.paymentMethod === "Bank Transfer")
+      .reduce((s, o) => s + o.paidAmount, 0);
+
+    return {
+      orderTotal,
+      productCost,
+      deliveryCost,
+      grossProfit,
+      totalOtherIncome,
+      totalExpenses,
+      netProfit,
+      paymentsReceived,
+      depositsReceived,
+    };
+  }, [validOrders, otherIncome, expenses]);
+
+  // Day-by-day ledger table
+  const dailyRows = useMemo(() => {
+    const map = new Map<
+      string,
+      { date: string; orderTotal: number; productCost: number; deliveryCost: number; otherIncome: number; expenses: number }
+    >();
+
+    const touch = (dateStr: string) => {
+      const d = dateStr.slice(0, 10);
+      if (!map.has(d)) {
+        map.set(d, { date: d, orderTotal: 0, productCost: 0, deliveryCost: 0, otherIncome: 0, expenses: 0 });
+      }
+      return map.get(d)!;
+    };
+
+    validOrders.forEach((o) => {
+      const row = touch(o.orderDate);
+      row.orderTotal += o.total;
+      row.productCost += o.productCost;
+      row.deliveryCost += o.deliveryFee;
+    });
+    otherIncome.forEach((i) => {
+      touch(i.date).otherIncome += i.amount;
+    });
+    expenses.forEach((e) => {
+      touch(e.date).expenses += e.amount;
+    });
+
+    return Array.from(map.values())
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((r) => {
+        const gross = r.orderTotal - r.productCost - r.deliveryCost;
+        const net = gross + r.otherIncome - r.expenses;
+        return { ...r, grossProfit: gross, netProfit: net };
+      });
+  }, [validOrders, otherIncome, expenses]);
+
+  const handleLogExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(expAmount);
+    if (!amt || amt <= 0) return;
+    const bank = bankAccounts.find((b) => b.id === expBankId) || bankAccounts[0];
+    addExpense({
+      date: todaySLISO(),
+      category: expCat,
+      description: expDesc || expCat,
+      amount: amt,
+      bankAccountId: bank.id,
+      bankAccountName: bank.bankName,
+      branchId: activeBranchId === "all" ? "br-main" : activeBranchId,
+    });
+    setExpDesc("");
+    setExpAmount("");
+  };
+
+  const handleLogIncome = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(incAmount);
+    if (!amt || amt <= 0) return;
+    const bank = bankAccounts.find((b) => b.id === incBankId) || bankAccounts[0];
+    addOtherIncome({
+      date: todaySLISO(),
+      category: incCat,
+      description: incDesc || incCat,
+      amount: amt,
+      bankAccountId: bank.id,
+      bankAccountName: bank.bankName,
+    });
+    setIncDesc("");
+    setIncAmount("");
+  };
+
+  const handleDownloadPnL = () => {
+    downloadExcelSheet(
+      `Velo-OMS-Profit-and-Loss-${todaySLISO()}`,
+      "Daily P&L",
+      dailyRows.map((r) => ({
+        Date: formatSLDate(r.date),
+        "Order Total (LKR)": r.orderTotal,
+        "Product Cost (LKR)": r.productCost,
+        "Delivery Cost (LKR)": r.deliveryCost,
+        "Gross Profit (LKR)": r.grossProfit,
+        "Other Income (LKR)": r.otherIncome,
+        "Expenses (LKR)": r.expenses,
+        "Net Profit (LKR)": r.netProfit,
+      }))
+    );
+    notify("Profit & Loss Excel report downloaded");
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Period Tabs + Date Pickers + Actions */}
+      <div className="velo-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {PERIOD_TABS.map((t) => (
+            <button
+              key={t}
+              onClick={() => setPeriod(t)}
+              className={cn(
+                "px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer",
+                period === t
+                  ? "bg-[#0F172A] text-white"
+                  : "bg-[#F8FAFC] text-[#475569] hover:bg-[#EEF2F7]"
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-36 py-1.5 text-xs" />
+          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-36 py-1.5 text-xs" />
+          <Button size="sm" variant="secondary" onClick={() => notify(`Applied ${period} P&L dates`)}>
+            Apply dates
+          </Button>
+          <Button size="sm" variant="primary" onClick={handleDownloadPnL}>
+            <Download className="w-3.5 h-3.5" /> Excel
+          </Button>
+        </div>
+      </div>
+
+      {/* 7 Summary Metric Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
+        {[
+          { label: "ORDER TOTAL", value: summary.orderTotal, tone: "neutral" },
+          { label: "PRODUCT COST", value: summary.productCost, tone: "red" },
+          { label: "DELIVERY COST", value: summary.deliveryCost, tone: "red" },
+          { label: "GROSS PROFIT", value: summary.grossProfit, tone: "green" },
+          { label: "OTHER INCOME", value: summary.totalOtherIncome, tone: "green" },
+          { label: "EXPENSES", value: summary.totalExpenses, tone: "red" },
+          { label: "NET PROFIT", value: summary.netProfit, tone: summary.netProfit >= 0 ? "green" : "red" },
+        ].map((card) => (
+          <div key={card.label} className="velo-card p-3.5">
+            <div className="text-[10px] font-semibold tracking-wider text-[#64748B] uppercase">{card.label}</div>
+            <div
+              className={cn(
+                "mt-2 text-base font-bold tabular-nums",
+                card.tone === "green" && "text-[#047857]",
+                card.tone === "red" && "text-[#DC2626]",
+                card.tone === "neutral" && "text-[#0F172A]"
+              )}
+            >
+              {formatLKR(card.value)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Breakdown Ledger + Quick Income & Expense Side Panels */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Detailed Breakdown Ledger (7/12) */}
+        <div className="lg:col-span-7 velo-card p-5 space-y-3">
+          <div className="flex items-center justify-between pb-2 border-b border-[#EEF2F7]">
+            <h2 className="text-base font-semibold text-[#0F172A]">Detailed P&amp;L Breakdown Ledger</h2>
+            <span className="text-xs text-[#64748B]">{period} • Asia/Colombo</span>
+          </div>
+
+          <div className="divide-y divide-[#F1F5F9] text-sm">
+            {[
+              { label: "Payments received (COD + Prepaid)", val: summary.paymentsReceived, tone: "muted" },
+              { label: "Bank deposits received", val: summary.depositsReceived, tone: "muted" },
+              { label: "Order total (Confirmed Sales)", val: summary.orderTotal, bold: true },
+              { label: "Less: Product cost (COGS)", val: -summary.productCost, tone: "red" },
+              { label: "Less: Delivery & Courier cost", val: -summary.deliveryCost, tone: "red" },
+              { label: "Gross profit", val: summary.grossProfit, bold: true, tone: "green" },
+              { label: "Add: Other income", val: summary.totalOtherIncome, tone: "green" },
+              { label: "Less: Operating expenses", val: -summary.totalExpenses, tone: "red" },
+              { label: "Net profit", val: summary.netProfit, bold: true, highlight: true, tone: summary.netProfit >= 0 ? "green" : "red" },
+            ].map((line) => (
+              <div
+                key={line.label}
+                className={cn(
+                  "flex items-center justify-between py-2.5 px-3 rounded-xl",
+                  line.highlight && "bg-[#EFF6FF] mt-2"
+                )}
+              >
+                <span className={cn(line.bold ? "font-semibold text-[#0F172A]" : "text-[#475569]")}>
+                  {line.label}
+                </span>
+                <span
+                  className={cn(
+                    "tabular-nums",
+                    line.bold ? "font-bold" : "font-medium",
+                    line.tone === "green" && "text-[#047857]",
+                    line.tone === "red" && "text-[#DC2626]",
+                    line.tone === "muted" && "text-[#64748B]"
+                  )}
+                >
+                  {formatLKR(line.val)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Quick Log Side Panels (5/12) */}
+        <div className="lg:col-span-5 space-y-4">
+          {/* Quick Add Operating Expense */}
+          <form onSubmit={handleLogExpense} className="velo-card p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#0F172A]">+ Add Operating Expense</h3>
+              <span className="text-[11px] text-[#DC2626] font-medium">Deducts from Net Profit</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Select value={expCat} onChange={(e) => setExpCat(e.target.value as Expense["category"])}>
+                <option value="Meta / Facebook Ads">Meta / Facebook Ads</option>
+                <option value="Packaging">Packaging</option>
+                <option value="Salaries">Salaries</option>
+                <option value="Rent">Rent</option>
+                <option value="Utilities">Utilities</option>
+                <option value="Courier Adjustments">Courier Adjustments</option>
+                <option value="Software & Tools">Software & Tools</option>
+                <option value="Other">Other</option>
+              </Select>
+              <Select value={expBankId} onChange={(e) => setExpBankId(e.target.value)}>
+                {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bankName}</option>)}
+              </Select>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <Input value={expDesc} onChange={(e) => setExpDesc(e.target.value)} placeholder="Description..." className="col-span-2" />
+              <Input type="number" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} placeholder="Rs Amount" />
+            </div>
+            <Button type="submit" variant="primary" size="sm" className="w-full">
+              <Plus className="w-3.5 h-3.5" /> Add expense
+            </Button>
+          </form>
+
+          {/* Quick Add Other Income */}
+          <form onSubmit={handleLogIncome} className="velo-card p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#0F172A]">+ Add Other Income</h3>
+              <span className="text-[11px] text-[#047857] font-medium">Adds to Net Profit</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Select value={incCat} onChange={(e) => setIncCat(e.target.value as OtherIncome["category"])}>
+                <option value="Commission">Commission</option>
+                <option value="Bank Interest">Bank Interest</option>
+                <option value="Scrap / Packaging Sale">Scrap / Packaging Sale</option>
+                <option value="Other">Other</option>
+              </Select>
+              <Select value={incBankId} onChange={(e) => setIncBankId(e.target.value)}>
+                {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bankName}</option>)}
+              </Select>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5">
+              <Input value={incDesc} onChange={(e) => setIncDesc(e.target.value)} placeholder="Description..." className="col-span-2" />
+              <Input type="number" required value={incAmount} onChange={(e) => setIncAmount(e.target.value)} placeholder="Rs Amount" />
+            </div>
+            <Button type="submit" variant="secondary" size="sm" className="w-full">
+              <Plus className="w-3.5 h-3.5" /> Add income
+            </Button>
+          </form>
+        </div>
+      </div>
+
+      {/* Bottom Daily Totals Table */}
+      <div className="velo-card p-5 overflow-x-auto">
+        <h3 className="text-base font-semibold text-[#0F172A] mb-3">Daily Totals</h3>
+        <table className="w-full text-left text-xs min-w-[820px]">
+          <thead>
+            <tr className="border-b border-[#EEF2F7] text-[#94A3B8] uppercase">
+              <th className="py-2.5 px-3">Date</th>
+              <th className="py-2.5 px-3 text-right">Order Total</th>
+              <th className="py-2.5 px-3 text-right">Product Cost</th>
+              <th className="py-2.5 px-3 text-right">Delivery Cost</th>
+              <th className="py-2.5 px-3 text-right">Gross Profit</th>
+              <th className="py-2.5 px-3 text-right">Other Income</th>
+              <th className="py-2.5 px-3 text-right">Expenses</th>
+              <th className="py-2.5 px-3 text-right">Net Profit</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#F1F5F9]">
+            {dailyRows.map((row) => (
+              <tr key={row.date} className="hover:bg-[#F8FAFC]">
+                <td className="py-3 px-3 font-semibold text-[#0F172A] tabular-nums">{formatSLDate(row.date)}</td>
+                <td className="py-3 px-3 text-right tabular-nums">{formatLKR(row.orderTotal)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.productCost)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.deliveryCost)}</td>
+                <td className="py-3 px-3 text-right tabular-nums font-semibold text-[#047857]">{formatLKR(row.grossProfit)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#047857]">{formatLKR(row.otherIncome)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.expenses)}</td>
+                <td
+                  className={cn(
+                    "py-3 px-3 text-right tabular-nums font-bold",
+                    row.netProfit >= 0 ? "text-[#047857]" : "text-[#DC2626]"
+                  )}
+                >
+                  {formatLKR(row.netProfit)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
