@@ -162,7 +162,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         className={cn(
           "sticky top-0 h-screen flex flex-col border-r border-[#E2E8F0] bg-[#F5F7FB] transition-all duration-200 shrink-0 z-30",
-          collapsed ? "w-[74px]" : "w-[264px]"
+          collapsed ? "w-[4.5rem]" : "w-[15.25rem]"
         )}
       >
         {/* Brand Header with Official Velo.ai Icon */}
@@ -178,8 +178,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             {!collapsed && (
               <div className="flex items-center gap-1.5 truncate">
-                <span className="text-[16px] font-bold tracking-tight text-[#0F172A]">Velo</span>
-                <span className="text-[10px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-md bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]">
+                <span className="text-base font-bold tracking-tight text-[#0F172A]">Velo</span>
+                <span className="text-[0.625rem] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-md bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]">
                   OMS
                 </span>
               </div>
@@ -200,10 +200,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* Friendly Greeting Block */}
         {!collapsed && (
           <div className="px-4 pt-1 pb-2.5">
-            <h2 className="text-[16px] font-semibold leading-snug text-[#0F172A] truncate">
+            <h2 className="text-sm font-semibold leading-snug text-[#0F172A] truncate">
               {displayName ? `Welcome back, ${displayName}` : "Welcome back"}
             </h2>
-            <p className="text-[11px] text-[#64748B] truncate">
+            <p className="text-[0.6875rem] text-[#64748B] truncate">
               {user?.email || `${organization.name} • ops desk`}
             </p>
           </div>
@@ -232,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       onClick={() => setOptimisticPath(item.href)}
                       title={collapsed ? item.label : undefined}
                       className={cn(
-                        "flex items-center justify-between px-3 py-2.5 rounded-full text-[13.5px] font-medium transition-colors duration-100",
+                        "flex items-center justify-between px-3 py-2 rounded-full text-[0.84rem] font-medium transition-colors duration-100",
                         active
                           ? "bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)]"
                           : "text-[#334155] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"

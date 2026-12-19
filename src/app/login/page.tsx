@@ -156,20 +156,20 @@ function LoginFormContent() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-[#F5F7FB]">
-      <div className="w-full max-w-[440px] space-y-5">
+    <div className="min-h-screen flex items-center justify-center p-4 sm:p-5 bg-[#F5F7FB]">
+      <div className="w-full max-w-[24.5rem] space-y-4">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <div className="h-12 w-12 rounded-2xl bg-white border border-[#DBEAFE] flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(37,99,235,0.28)] p-2 mb-3">
+          <div className="h-11 w-11 rounded-2xl bg-white border border-[#DBEAFE] flex items-center justify-center shadow-[0_6px_18px_-4px_rgba(37,99,235,0.28)] p-2 mb-2.5">
             <img src="/velo-icon.png" alt="Velo AI" className="h-full w-full object-contain" />
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-2xl font-bold tracking-tight text-[#0F172A]">Velo AI</span>
-            <span className="text-[11px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]">
+            <span className="text-xl font-bold tracking-tight text-[#0F172A]">Velo AI</span>
+            <span className="text-[0.65rem] font-bold tracking-wider uppercase px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#2563EB] border border-[#BFDBFE]">
               OMS
             </span>
           </div>
-          <p className="text-sm text-[#64748B] mt-1.5">
+          <p className="text-xs text-[#64748B] mt-1">
             {mode === "signin"
               ? "Sign in to your merchant workspace"
               : "Reset your Velo AI account password"}
@@ -177,7 +177,7 @@ function LoginFormContent() {
         </div>
 
         {/* Auth Card */}
-        <div className="velo-card p-6 sm:p-7 space-y-5">
+        <div className="velo-card p-5 sm:p-6 space-y-4">
           {errorMsg && (
             <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -333,7 +333,7 @@ function LoginFormContent() {
           )}
 
           {/* Existing Velo.ai Customer Notice */}
-          <div className="pt-4 border-t border-[#EEF2F7] flex items-start gap-2.5 text-xs text-[#475569] bg-[#F8FAFC] -mx-6 -mb-6 sm:-mx-7 sm:-mb-7 px-6 sm:px-7 py-4 rounded-b-[20px]">
+          <div className="pt-3.5 border-t border-[#EEF2F7] flex items-start gap-2.5 text-xs text-[#475569] bg-[#F8FAFC] -mx-5 -mb-5 sm:-mx-6 sm:-mb-6 px-5 sm:px-6 py-3.5 rounded-b-[1.15rem]">
             <ShieldCheck className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
               <strong className="text-[#0F172A]">Already a Velo.ai WhatsApp customer?</strong> Sign
