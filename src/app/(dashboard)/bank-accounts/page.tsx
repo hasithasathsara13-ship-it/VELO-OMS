@@ -7,11 +7,11 @@ import { formatLKR, formatSLDate } from "@/lib/format";
 import { Button, Input, Modal, Select } from "@/components/ui/primitives";
 
 export default function BankAccountsPage() {
-  const { bankAccounts, expenses, otherIncome, addBankAccount } = useOMS();
+  const { organization, bankAccounts, expenses, otherIncome, addBankAccount } = useOMS();
   const [open, setOpen] = useState(false);
 
   const [bankName, setBankName] = useState("Bank of Ceylon (BOC)");
-  const [accountName, setAccountName] = useState("Home Mart LK");
+  const [accountName, setAccountName] = useState(organization.name || "");
   const [accountNumber, setAccountNumber] = useState("");
   const [branch, setBranch] = useState("Colombo");
   const [balance, setBalance] = useState(0);
@@ -39,6 +39,11 @@ export default function BankAccountsPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        {bankAccounts.length === 0 && (
+          <div className="md:col-span-2 lg:col-span-4 velo-card p-10 text-center text-sm text-[#64748B]">
+            No bank accounts or cash drawers added yet. Click &ldquo;Add Bank / Cash Account&rdquo; to track COD settlements and expenses.
+          </div>
+        )}
         {bankAccounts.map((acc) => (
           <div key={acc.id} className="velo-card p-5 space-y-3">
             <div className="flex items-center justify-between">
@@ -66,6 +71,11 @@ export default function BankAccountsPage() {
       <div className="velo-card p-5 space-y-3">
         <h3 className="text-base font-semibold text-[#0F172A]">Recent Settlements &amp; Expense Transactions</h3>
         <div className="divide-y divide-[#F1F5F9] text-sm">
+          {otherIncome.length === 0 && expenses.length === 0 && (
+            <div className="py-8 text-center text-sm text-[#64748B]">
+              No income or expense entries recorded yet. Log operating expenses or other income from Profit &amp; Loss.
+            </div>
+          )}
           {otherIncome.map((inc) => (
             <div key={inc.id} className="py-3 flex items-center justify-between gap-3">
               <div>

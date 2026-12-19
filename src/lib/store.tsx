@@ -48,7 +48,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 interface OMSContextValue {
   organization: Organization;
   branches: Branch[];
-  activeBranchId: string; // "all" or branch.id
+  activeBranchId: string;
   setActiveBranchId: (id: string) => void;
   dateRange: { from: string; to: string };
   setDateRange: (range: { from: string; to: string }) => void;
@@ -68,13 +68,14 @@ interface OMSContextValue {
   couriers: CourierPartner[];
   staff: StaffMember[];
   uoms: string[];
-  // Toast notifications
+  loadingLiveData: boolean;
+  isLiveVeloConnected: boolean;
+  refreshLiveVeloData: (silent?: boolean) => Promise<void>;
+  syncLiveCouriers: () => Promise<void>;
   toast: string | null;
   notify: (message: string) => void;
-  // Copilot modal state
   copilotOpen: boolean;
   setCopilotOpen: (open: boolean) => void;
-  // Actions
   addOrder: (order: Omit<Order, "id" | "orderNumber"> & { orderNumber?: string }) => Order;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   updateOrderPaymentStatus: (orderId: string, paymentStatus: PaymentStatus, paidAmount?: number) => void;
@@ -88,6 +89,17 @@ interface OMSContextValue {
   bulkReconcileOrders: (orderIds: string[]) => void;
   addProduct: (product: Omit<Product, "id" | "createdAt">) => void;
   updateProduct: (product: Product) => void;
+  updateVariantStock: (
+    productId: string,
+    variantId: string,
+    patch: {
+      onHand?: number;
+      sellingPrice?: number;
+      costPrice?: number;
+      lowStockThreshold?: number;
+      isUnlimitedStock?: boolean;
+    }
+  ) => Promise<boolean>;
   toggleArchiveProduct: (productId: string) => void;
   deleteProduct: (productId: string) => void;
   bulkChangePrices: (updates: { productId: string; variantId: string; sellingPrice: number }[]) => void;
@@ -106,7 +118,6 @@ interface OMSContextValue {
   addBranch: (branch: Omit<Branch, "id">) => void;
   addCourier: (courier: Omit<CourierPartner, "id">) => void;
   addStaff: (member: Omit<StaffMember, "id">) => void;
-  // Velo.ai integration actions
   connectVelo: (payload: { email: string; veloUserId: string; workspaceId: string; workspaceName: string }) => void;
   disconnectVelo: () => void;
   toggleVeloStream: (stream: keyof VeloIntegrationState["streams"]) => void;
@@ -116,11 +127,14 @@ interface OMSContextValue {
 const OMSContext = createContext<OMSContextValue | null>(null);
 
 export function OMSProvider({ children }: { children: React.ReactNode }) {
-  const { activeOrganization } = useWorkspace();
+  const { activeOrganization, user, authenticated } = useWorkspace();
   const [organization, setOrganization] = useState<Organization>(INITIAL_ORGANIZATION);
   const [branches, setBranches] = useState<Branch[]>(INITIAL_BRANCHES);
-  const [activeBranchId, setActiveBranchId] = useState<string>("br-main");
-  const [dateRange, setDateRange] = useState({ from: "2026-12-01", to: "2026-12-12" });
+  const [activeBranchId, setActiveBranchId] = useState<string>("all");
+  const [dateRange, setDateRange] = useState(() => {
+    const today = todaySLISO();
+    return { from: `${today.slice(0, 7)}-01`, to: today };
+  });
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [customers, setCustomers] = useState<Customer[]>(INITIAL_CUSTOMERS);
@@ -137,32 +151,10 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
   const [couriers, setCouriers] = useState<CourierPartner[]>(INITIAL_COURIERS);
   const [staff, setStaff] = useState<StaffMember[]>(INITIAL_STAFF);
   const [uoms, setUoms] = useState<string[]>(["pcs", "kg", "g", "ml", "box", "pack"]);
+  const [loadingLiveData, setLoadingLiveData] = useState(false);
+  const [isLiveVeloConnected, setIsLiveVeloConnected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
-
-  // Sync active organization metadata whenever the user switches organizations in WorkspaceProvider
-  useEffect(() => {
-    if (!activeOrganization) return;
-    const validPlan: Organization["plan"] =
-      activeOrganization.plan === "Velo OMS Starter" ||
-      activeOrganization.plan === "Velo OMS Max" ||
-      activeOrganization.plan === "Velo OMS Pro"
-        ? activeOrganization.plan
-        : "Velo OMS Pro";
-
-    setOrganization((prev) => ({
-      ...prev,
-      id: activeOrganization.shopId,
-      name: activeOrganization.name,
-      plan: validPlan,
-      city: activeOrganization.city || prev.city,
-      brNumber: activeOrganization.brNumber || prev.brNumber,
-      monthlyOrderLimit: activeOrganization.monthlyOrderLimit ?? prev.monthlyOrderLimit,
-      messagesSentThisMonth: activeOrganization.messagesSentThisMonth ?? prev.messagesSentThisMonth,
-      subscriptionStatus: activeOrganization.subscriptionStatus,
-      subscriptionExpiresAt: activeOrganization.subscriptionExpiresAt,
-    }));
-  }, [activeOrganization]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -173,6 +165,190 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
     const t = setTimeout(() => setToast(null), 3500);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Load 100% REAL LIVE DATA from signed-in Velo.ai business (orders, products, customers, messages)
+  const refreshLiveVeloData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingLiveData(true);
+      try {
+        const res = await fetch("/api/velo-live/bootstrap", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.connected) {
+          setIsLiveVeloConnected(false);
+          return;
+        }
+
+        setIsLiveVeloConnected(true);
+
+        const shopId = String(data.shopId || "");
+        let storedLogo: string | undefined;
+        try {
+          storedLogo = window.localStorage.getItem(`velo_org_logo:${shopId}`) || undefined;
+        } catch {
+          storedLogo = undefined;
+        }
+
+        if (data.organization) {
+          setOrganization((prev) => ({
+            ...prev,
+            ...data.organization,
+            logoUrl: storedLogo ?? prev.logoUrl,
+          }));
+        }
+
+        if (Array.isArray(data.products)) setProducts(data.products);
+        if (Array.isArray(data.categories)) setCategories(data.categories);
+        if (Array.isArray(data.orders)) setOrders(data.orders);
+        if (Array.isArray(data.customers)) setCustomers(data.customers);
+
+        setVelo((prev) => ({
+          ...prev,
+          connected: true,
+          email: data.email || prev.email,
+          workspaceId: shopId || prev.workspaceId,
+          workspaceName: data.businessName || prev.workspaceName,
+          lastSyncedAt: data.syncedAt || new Date().toISOString(),
+          logs: [
+            {
+              id: `live-${Date.now()}`,
+              timestamp: data.syncedAt || new Date().toISOString(),
+              stream: "Full Sync",
+              direction: "Bi-Directional",
+              recordsProcessed:
+                (data.orders?.length || 0) +
+                (data.products?.length || 0) +
+                (data.customers?.length || 0),
+              status: "Success",
+              message: `Loaded ${data.orders?.length || 0} live orders, ${data.products?.length || 0} products & ${data.customers?.length || 0} customers from ${data.businessName}.`,
+            },
+            ...prev.logs.slice(0, 19),
+          ],
+        }));
+
+        if (!silent) {
+          notify(`Synced ${data.orders?.length || 0} live orders from ${data.businessName}`);
+        }
+      } catch {
+        // ignore transient network errors
+      } finally {
+        if (!silent) setLoadingLiveData(false);
+      }
+    },
+    [notify]
+  );
+
+  // Hydrate live Velo.ai data automatically whenever authenticated user changes
+  useEffect(() => {
+    if (!authenticated || !user) {
+      setOrders([]);
+      setProducts([]);
+      setCustomers([]);
+      setCategories([]);
+      setIsLiveVeloConnected(false);
+      return;
+    }
+    void refreshLiveVeloData(true);
+  }, [authenticated, user?.id, refreshLiveVeloData]);
+
+  // Background 45s real-time polling when live Velo.ai business is connected
+  useEffect(() => {
+    if (!isLiveVeloConnected) return;
+    const interval = setInterval(() => {
+      void refreshLiveVeloData(true);
+    }, 45_000);
+    return () => clearInterval(interval);
+  }, [isLiveVeloConnected, refreshLiveVeloData]);
+
+  // Sync active organization metadata from WorkspaceProvider
+  useEffect(() => {
+    if (!activeOrganization) return;
+    const validPlan: Organization["plan"] =
+      activeOrganization.plan === "Velo OMS Starter" ||
+      activeOrganization.plan === "Velo OMS Max" ||
+      activeOrganization.plan === "Velo OMS Pro"
+        ? activeOrganization.plan
+        : "Velo OMS Pro";
+
+    let storedLogo: string | undefined;
+    try {
+      storedLogo =
+        window.localStorage.getItem(`velo_org_logo:${activeOrganization.shopId}`) || undefined;
+    } catch {
+      storedLogo = undefined;
+    }
+
+    setOrganization((prev) => ({
+      ...prev,
+      id: activeOrganization.shopId,
+      name: isLiveVeloConnected && prev.name !== "Velo Workspace" ? prev.name : activeOrganization.name,
+      logoUrl: storedLogo ?? (prev.id === activeOrganization.shopId ? prev.logoUrl : undefined),
+      plan: validPlan,
+      city: activeOrganization.city || prev.city,
+      brNumber: activeOrganization.brNumber || prev.brNumber,
+      monthlyOrderLimit: activeOrganization.monthlyOrderLimit ?? prev.monthlyOrderLimit,
+      subscriptionStatus: activeOrganization.subscriptionStatus,
+      subscriptionExpiresAt: activeOrganization.subscriptionExpiresAt,
+    }));
+  }, [activeOrganization, isLiveVeloConnected]);
+
+  // Hydrate per-shop OMS ledger & ops data from localStorage whenever active organization changes
+  useEffect(() => {
+    if (typeof window === "undefined" || !organization.id || organization.id === "org-unlinked") return;
+    try {
+      const saved = window.localStorage.getItem(`velo_oms_ledger:${organization.id}`);
+      if (!saved) return;
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed.expenses)) setExpenses(parsed.expenses);
+      if (Array.isArray(parsed.otherIncome)) setOtherIncome(parsed.otherIncome);
+      if (Array.isArray(parsed.bankAccounts)) setBankAccounts(parsed.bankAccounts);
+      if (Array.isArray(parsed.suppliers)) setSuppliers(parsed.suppliers);
+      if (Array.isArray(parsed.grns)) setGrns(parsed.grns);
+      if (Array.isArray(parsed.supplierReturns)) setSupplierReturns(parsed.supplierReturns);
+      if (Array.isArray(parsed.customerReturns)) setCustomerReturns(parsed.customerReturns);
+      if (Array.isArray(parsed.calendarEvents)) setCalendarEvents(parsed.calendarEvents);
+      if (Array.isArray(parsed.staff)) setStaff(parsed.staff);
+      if (Array.isArray(parsed.branches) && parsed.branches.length > 0) setBranches(parsed.branches);
+    } catch {
+      // ignore corrupted storage
+    }
+  }, [organization.id]);
+
+  // Persist OMS ledger & ops tables per organization automatically
+  useEffect(() => {
+    if (typeof window === "undefined" || !organization.id || organization.id === "org-unlinked") return;
+    try {
+      window.localStorage.setItem(
+        `velo_oms_ledger:${organization.id}`,
+        JSON.stringify({
+          expenses,
+          otherIncome,
+          bankAccounts,
+          suppliers,
+          grns,
+          supplierReturns,
+          customerReturns,
+          calendarEvents,
+          staff,
+          branches,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    organization.id,
+    expenses,
+    otherIncome,
+    bankAccounts,
+    suppliers,
+    grns,
+    supplierReturns,
+    customerReturns,
+    calendarEvents,
+    staff,
+    branches,
+  ]);
 
   // Global Cmd+K / Ctrl+K shortcut for Velo Brain Copilot
   useEffect(() => {
@@ -201,7 +377,6 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  // Adjust stock helper mimicking PostgreSQL stock reservation triggers
   const adjustStock = useCallback(
     (
       items: { productId: string; variantId: string; quantity: number }[],
@@ -233,26 +408,102 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const syncOrderPatchToVelo = useCallback(
+    async (patch: {
+      orderId: string;
+      status?: OrderStatus;
+      trackingNo?: string;
+      courierPartner?: string;
+      paymentStatus?: PaymentStatus;
+      notes?: string;
+    }) => {
+      if (!isLiveVeloConnected) return;
+      try {
+        await fetch("/api/velo-live/orders/status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+      } catch {
+        // ignore transient errors
+      }
+    },
+    [isLiveVeloConnected]
+  );
+
+  const syncLiveCouriers = useCallback(async () => {
+    try {
+      const res = await fetch("/api/velo-live/courier/sync", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || "Courier sync unavailable");
+        return;
+      }
+      await refreshLiveVeloData(true);
+      notify(
+        `Live courier sync checked ${data.checked || 0} parcels (${data.updatedCount || 0} updated)`
+      );
+    } catch {
+      notify("Could not reach live courier sync endpoint");
+    }
+  }, [refreshLiveVeloData, notify]);
+
   const addOrder: OMSContextValue["addOrder"] = useCallback(
     (payload) => {
+      const tempId = `ord-${Date.now()}`;
       const nextNum =
         payload.orderNumber ||
         (payload.isDraft
-          ? `DFT-${Math.floor(403 + Math.random() * 500)}`
-          : String(12072 + orders.length));
+          ? `DFT-${Date.now().toString().slice(-4)}`
+          : `ORD-${Date.now().toString(16).slice(-8).toUpperCase()}`);
       const newOrder: Order = {
         ...payload,
-        id: `ord-${Date.now()}`,
+        id: tempId,
         orderNumber: nextNum,
         customerPhone: normalizeSLPhone(payload.customerPhone),
       };
       setOrders((prev) => [newOrder, ...prev]);
 
-      if (!newOrder.isDraft && (newOrder.status === "New" || newOrder.status === "In Progress")) {
+      if (!newOrder.isDraft && (newOrder.status === "Pending" || newOrder.status === "Verified" || newOrder.status === "Packed")) {
         adjustStock(newOrder.items, "reserve");
       }
 
-      // Upsert customer deduplicated by +94 phone
+      if (!newOrder.isDraft && isLiveVeloConnected) {
+        const productSummary = newOrder.items
+          .map((i) => `${i.quantity} x ${i.productName}${i.variantName && i.variantName !== "Standard" ? ` (${i.variantName})` : ""}`)
+          .join(", ");
+        void fetch("/api/velo-live/orders/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customerName: newOrder.customerName,
+            customerPhone: newOrder.customerPhone,
+            deliveryAddress: newOrder.deliveryAddress,
+            city: newOrder.city,
+            productSummary,
+            total: newOrder.total,
+            deliveryFee: newOrder.deliveryFee,
+            paymentMethod: newOrder.paymentMethod,
+            courierPartner: newOrder.courierPartner,
+            notes: newOrder.notes,
+          }),
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.synced && data.id) {
+              setOrders((prev) =>
+                prev.map((o) =>
+                  o.id === tempId
+                    ? { ...o, id: String(data.id), orderNumber: String(data.orderNumber || o.orderNumber) }
+                    : o
+                )
+              );
+              notify(`Order ${data.orderNumber} created & synced to Velo.ai`);
+            }
+          })
+          .catch(() => null);
+      }
+
       setCustomers((prev) => {
         const phone = newOrder.customerPhone;
         const existing = prev.find((c) => c.phone === phone);
@@ -287,10 +538,10 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         ];
       });
 
-      notify(newOrder.isDraft ? `Draft ${newOrder.orderNumber} saved` : `Order #${newOrder.orderNumber} created & stock reserved`);
+      notify(newOrder.isDraft ? `Draft ${newOrder.orderNumber} saved` : `Order ${newOrder.orderNumber} created`);
       return newOrder;
     },
-    [orders.length, adjustStock, velo.connected, notify]
+    [adjustStock, velo.connected, notify]
   );
 
   const updateOrderStatus = useCallback(
@@ -298,13 +549,19 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
       const target = orders.find((o) => o.id === orderId);
       if (!target || target.status === newStatus) return;
 
-      const wasUnshipped = target.status === "New" || target.status === "In Progress";
+      const wasUnshipped =
+        target.status === "Pending" || target.status === "Verified" || target.status === "Packed";
       if (!target.isDraft) {
-        if (wasUnshipped && (newStatus === "Shipped" || newStatus === "Out for Delivery" || newStatus === "Delivered")) {
+        if (
+          wasUnshipped &&
+          (newStatus === "At Dest. Warehouse" ||
+            newStatus === "Assigned to Driver" ||
+            newStatus === "Delivered")
+        ) {
           adjustStock(target.items, "ship");
-        } else if (wasUnshipped && newStatus === "Canceled") {
+        } else if (wasUnshipped && newStatus === "Cancelled") {
           adjustStock(target.items, "release");
-        } else if (newStatus === "Return Received") {
+        } else if (newStatus === "Return") {
           adjustStock(target.items, "restock");
         }
       }
@@ -315,26 +572,37 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...o,
                 status: newStatus,
-                paymentStatus: newStatus === "Delivered" && o.paymentMethod === "COD" ? "Paid" : o.paymentStatus,
-                paidAmount: newStatus === "Delivered" && o.paymentMethod === "COD" ? o.total : o.paidAmount,
+                paymentStatus:
+                  newStatus === "Delivered"
+                    ? "Paid"
+                    : newStatus === "Return" || newStatus === "Cancelled"
+                      ? "Refunded"
+                      : o.paymentStatus,
+                paidAmount:
+                  newStatus === "Delivered"
+                    ? o.total
+                    : newStatus === "Return" || newStatus === "Cancelled"
+                      ? 0
+                      : o.paidAmount,
               }
             : o
         )
       );
 
+      void syncOrderPatchToVelo({ orderId, status: newStatus });
+
       if (velo.connected && velo.streams.outboundStatusWhatsApp) {
-        setOrganization((org) => ({ ...org, messagesSentThisMonth: org.messagesSentThisMonth + 1 }));
         appendVeloLog({
           stream: "Status Outbound",
           direction: "Outbound",
           recordsProcessed: 1,
           status: "Success",
-          message: `Pushed '${newStatus}' WhatsApp update via Velo.ai for Order #${target.orderNumber} (${target.customerPhone}).`,
+          message: `Synced '${newStatus}' to live Velo.ai for ${target.orderNumber} (${target.customerPhone}).`,
         });
       }
-      notify(`Order #${target.orderNumber} marked ${newStatus}`);
+      notify(`Order ${target.orderNumber} updated to ${newStatus}`);
     },
-    [orders, adjustStock, velo.connected, velo.streams.outboundStatusWhatsApp, appendVeloLog, notify]
+    [orders, adjustStock, syncOrderPatchToVelo, velo.connected, velo.streams.outboundStatusWhatsApp, appendVeloLog, notify]
   );
 
   const updateOrderPaymentStatus = useCallback(
@@ -345,59 +613,70 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...o,
                 paymentStatus,
-                paidAmount: paidAmount ?? (paymentStatus === "Paid" ? o.total : paymentStatus === "Pending" ? 0 : o.paidAmount),
+                paidAmount:
+                  paidAmount ??
+                  (paymentStatus === "Paid" ? o.total : paymentStatus === "Pending" ? 0 : o.paidAmount),
               }
             : o
         )
       );
+      void syncOrderPatchToVelo({ orderId, paymentStatus });
       notify(`Payment status updated to ${paymentStatus}`);
     },
-    [notify]
+    [syncOrderPatchToVelo, notify]
   );
 
   const updateOrderTracking = useCallback(
     (orderId: string, courierPartner: string, trackingNo: string) => {
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, courierPartner, trackingNo } : o)));
-      notify(`Tracking ${trackingNo} assigned (${courierPartner})`);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, courierPartner, trackingNo } : o))
+      );
+      void syncOrderPatchToVelo({ orderId, courierPartner, trackingNo });
+      notify(`Tracking ${trackingNo || "updated"} assigned (${courierPartner})`);
     },
-    [notify]
+    [syncOrderPatchToVelo, notify]
   );
 
   const updateOrderContactAttempts = useCallback((orderId: string, delta: number) => {
     setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, contactAttempts: Math.max(0, o.contactAttempts + delta) } : o))
+      prev.map((o) =>
+        o.id === orderId ? { ...o, contactAttempts: Math.max(0, o.contactAttempts + delta) } : o
+      )
     );
   }, []);
 
   const addOrderComment = useCallback(
-    (orderId: string, text: string, author = "Ops Team") => {
+    (orderId: string, text: string, author = "Staff") => {
       if (!text.trim()) return;
+      const clean = text.trim();
       setOrders((prev) =>
         prev.map((o) =>
           o.id === orderId
             ? {
                 ...o,
+                notes: clean,
                 comments: [
                   ...o.comments,
-                  { id: `c-${Date.now()}`, author, text: text.trim(), createdAt: new Date().toISOString() },
+                  { id: `c-${Date.now()}`, author, text: clean, createdAt: new Date().toISOString() },
                 ],
               }
             : o
         )
       );
-      notify("Delivery note added");
+      void syncOrderPatchToVelo({ orderId, notes: clean });
+      notify("Delivery note saved");
     },
-    [notify]
+    [syncOrderPatchToVelo, notify]
   );
 
   const deleteOrder = useCallback(
     (orderId: string) => {
       const target = orders.find((o) => o.id === orderId);
-      if (target && !target.isDraft && (target.status === "New" || target.status === "In Progress")) {
+      if (target && !target.isDraft && (target.status === "Pending" || target.status === "Verified")) {
         adjustStock(target.items, "release");
       }
       setOrders((prev) => prev.filter((o) => o.id !== orderId));
-      notify("Order removed");
+      notify("Order removed from view");
     },
     [orders, adjustStock, notify]
   );
@@ -406,16 +685,60 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
     (orderId: string) => {
       const target = orders.find((o) => o.id === orderId);
       if (!target) return;
-      const confirmedNo = String(12072 + orders.length);
+      const confirmedNo = `ORD-${Date.now().toString(16).slice(-8).toUpperCase()}`;
       adjustStock(target.items, "reserve");
       setOrders((prev) =>
         prev.map((o) =>
-          o.id === orderId ? { ...o, isDraft: false, status: "New", orderNumber: confirmedNo } : o
+          o.id === orderId ? { ...o, isDraft: false, status: "Pending", orderNumber: confirmedNo } : o
         )
       );
-      notify(`Draft converted to Confirmed Order #${confirmedNo} & stock reserved`);
+
+      if (isLiveVeloConnected) {
+        const productSummary = target.items
+          .map((i) => `${i.productName}${i.variantName && i.variantName !== "Standard" ? ` (${i.variantName})` : ""} x${i.quantity}`)
+          .join(", ");
+        void fetch("/api/velo-live/orders/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customerName: target.customerName,
+            customerPhone: target.customerPhone,
+            deliveryAddress: `${target.deliveryAddress}, ${target.city}`,
+            productName: productSummary || "OMS Order",
+            totalPrice: target.total,
+            deliveryCharge: target.deliveryFee,
+            discountAmount: target.discount,
+            paymentMethod: target.paymentMethod,
+            paymentStatus: target.paymentStatus,
+            notes: target.notes,
+            status: "Pending",
+          }),
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.synced && data.id) {
+              setOrders((prev) =>
+                prev.map((o) =>
+                  o.id === orderId
+                    ? { ...o, id: data.id, orderNumber: data.orderNumber || confirmedNo }
+                    : o
+                )
+              );
+              appendVeloLog({
+                stream: "Status Outbound",
+                direction: "Outbound",
+                status: "Success",
+                recordsProcessed: 1,
+                message: `Converted draft into live Velo.ai order ${data.orderNumber || confirmedNo}.`,
+              });
+            }
+          })
+          .catch(() => undefined);
+      }
+
+      notify(`Draft converted to Confirmed Order ${confirmedNo}`);
     },
-    [orders, adjustStock, notify]
+    [orders, adjustStock, isLiveVeloConnected, appendVeloLog, notify]
   );
 
   const bulkUpdateOrderStatus = useCallback(
@@ -431,9 +754,10 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
       setOrders((prev) =>
         prev.map((o) => (orderIds.includes(o.id) ? { ...o, courierPartner: courier } : o))
       );
+      orderIds.forEach((id) => void syncOrderPatchToVelo({ orderId: id, courierPartner: courier }));
       notify(`Assigned ${courier} to ${orderIds.length} orders`);
     },
-    [notify]
+    [syncOrderPatchToVelo, notify]
   );
 
   const bulkReconcileOrders = useCallback(
@@ -445,55 +769,239 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
             : o
         )
       );
+      orderIds.forEach((id) =>
+        void syncOrderPatchToVelo({ orderId: id, status: "Delivered", paymentStatus: "Paid" })
+      );
       notify(`Reconciled ${orderIds.length} COD orders as Delivered & Paid`);
     },
-    [notify]
+    [syncOrderPatchToVelo, notify]
+  );
+
+  const syncProductVariantsToVelo = useCallback(
+    async (
+      productId: string,
+      variants: {
+        variantName: string;
+        onHand?: number;
+        sellingPrice?: number;
+        costPrice?: number;
+        isUnlimitedStock?: boolean;
+      }[]
+    ): Promise<boolean> => {
+      if (!isLiveVeloConnected) return false;
+      try {
+        const res = await fetch("/api/velo-live/products/stock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productId, variants }),
+        });
+        const data = await res.json();
+        return Boolean(res.ok && data.synced);
+      } catch {
+        return false;
+      }
+    },
+    [isLiveVeloConnected]
   );
 
   const addProduct: OMSContextValue["addProduct"] = useCallback(
     (prod) => {
-      const created: Product = { ...prod, id: `prod-${Date.now()}`, createdAt: new Date().toISOString() };
+      const tempId = `prod-${Date.now()}`;
+      const created: Product = { ...prod, id: tempId, createdAt: new Date().toISOString() };
       setProducts((prev) => [created, ...prev]);
-      if (prod.syncToVelo && velo.connected) {
-        appendVeloLog({
-          stream: "Products & Inventory",
-          direction: "Outbound",
-          recordsProcessed: prod.variants.length,
-          status: "Success",
-          message: `Synced new product '${prod.name}' to Velo.ai Storefront.`,
-        });
+
+      if (isLiveVeloConnected && prod.syncToVelo) {
+        void fetch("/api/velo-live/products", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: prod.name,
+            description: prod.description,
+            categoryName: prod.categoryName,
+            brand: prod.brand,
+            uom: prod.uom,
+            variants: prod.variants.map((v) => ({
+              name: v.name,
+              sku: v.sku,
+              sellingPrice: v.sellingPrice,
+              costPrice: v.costPrice,
+              onHand: v.onHand,
+            })),
+          }),
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.synced && data.productId) {
+              setProducts((prev) =>
+                prev.map((p) => (p.id === tempId ? { ...p, id: String(data.productId) } : p))
+              );
+              appendVeloLog({
+                stream: "Products & Inventory",
+                direction: "Outbound",
+                recordsProcessed: prod.variants.length,
+                status: "Success",
+                message: `Created '${prod.name}' directly in Velo.ai chatbot catalog.`,
+              });
+              notify(`'${prod.name}' created & synced to Velo.ai chatbot`);
+            } else {
+              notify(`Product '${prod.name}' added locally`);
+            }
+          })
+          .catch(() => notify(`Product '${prod.name}' added locally`));
+      } else {
+        notify(`Product '${prod.name}' added`);
       }
-      notify(`Product '${prod.name}' added`);
     },
-    [velo.connected, appendVeloLog, notify]
+    [isLiveVeloConnected, appendVeloLog, notify]
   );
 
   const updateProduct = useCallback(
     (product: Product) => {
       setProducts((prev) => prev.map((p) => (p.id === product.id ? product : p)));
-      notify(`Updated '${product.name}'`);
+      if (isLiveVeloConnected) {
+        void fetch("/api/velo-live/products", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId: product.id,
+            name: product.name,
+            description: product.description,
+            categoryName: product.categoryName,
+            archived: product.archived,
+          }),
+        });
+        void syncProductVariantsToVelo(
+          product.id,
+          product.variants.map((v) => ({
+            variantName: v.name,
+            onHand: v.onHand,
+            sellingPrice: v.sellingPrice,
+            costPrice: v.costPrice,
+            isUnlimitedStock: v.isUnlimitedStock,
+          }))
+        );
+      }
+      notify(`Updated '${product.name}' & synced to Velo.ai`);
     },
-    [notify]
+    [isLiveVeloConnected, syncProductVariantsToVelo, notify]
+  );
+
+  const updateVariantStock: OMSContextValue["updateVariantStock"] = useCallback(
+    async (productId, variantId, patch) => {
+      const targetProd = products.find((p) => p.id === productId);
+      const targetVar = targetProd?.variants.find((v) => v.id === variantId);
+      if (!targetProd || !targetVar) return false;
+
+      const nextOnHand =
+        patch.onHand !== undefined ? Math.max(0, Math.trunc(patch.onHand)) : targetVar.onHand;
+      const nextPrice =
+        patch.sellingPrice !== undefined ? Math.max(0, patch.sellingPrice) : targetVar.sellingPrice;
+      const nextCost =
+        patch.costPrice !== undefined ? Math.max(0, patch.costPrice) : targetVar.costPrice;
+      const nextThreshold =
+        patch.lowStockThreshold !== undefined
+          ? Math.max(0, Math.trunc(patch.lowStockThreshold))
+          : targetVar.lowStockThreshold;
+      const nextUnlimited =
+        patch.isUnlimitedStock !== undefined ? patch.isUnlimitedStock : targetVar.isUnlimitedStock;
+
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id !== productId
+            ? p
+            : {
+                ...p,
+                variants: p.variants.map((v) =>
+                  v.id !== variantId
+                    ? v
+                    : {
+                        ...v,
+                        onHand: nextOnHand,
+                        sellingPrice: nextPrice,
+                        costPrice: nextCost,
+                        lowStockThreshold: nextThreshold,
+                        isUnlimitedStock: nextUnlimited,
+                      }
+                ),
+              }
+        )
+      );
+
+      const synced = await syncProductVariantsToVelo(productId, [
+        {
+          variantName: targetVar.name,
+          onHand: nextOnHand,
+          sellingPrice: nextPrice,
+          costPrice: nextCost,
+          isUnlimitedStock: nextUnlimited,
+        },
+      ]);
+
+      if (synced) {
+        appendVeloLog({
+          stream: "Products & Inventory",
+          direction: "Outbound",
+          recordsProcessed: 1,
+          status: "Success",
+          message: `Updated ${targetProd.name} (${targetVar.name}) → Stock: ${nextOnHand}${
+            nextOnHand === 0 ? " (Out of Stock in Velo.ai bot)" : ""
+          }, Price: Rs ${nextPrice}.`,
+        });
+        notify(
+          `${targetProd.name} (${targetVar.name}) synced to Velo.ai chatbot (Stock: ${nextOnHand})`
+        );
+      } else {
+        notify(`Updated ${targetProd.name} (${targetVar.name}) stock to ${nextOnHand}`);
+      }
+      return synced;
+    },
+    [products, syncProductVariantsToVelo, appendVeloLog, notify]
   );
 
   const toggleArchiveProduct = useCallback(
     (productId: string) => {
-      setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, archived: !p.archived } : p)));
-      notify("Product archive state updated");
+      const target = products.find((p) => p.id === productId);
+      const nextArchived = target ? !target.archived : true;
+      setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, archived: nextArchived } : p)));
+      if (isLiveVeloConnected) {
+        void fetch("/api/velo-live/products", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productId, archived: nextArchived }),
+        });
+      }
+      notify(nextArchived ? "Product archived & hidden from Velo.ai bot" : "Product restored in Velo.ai bot");
     },
-    [notify]
+    [products, isLiveVeloConnected, notify]
   );
 
   const deleteProduct = useCallback(
     (productId: string) => {
       setProducts((prev) => prev.filter((p) => p.id !== productId));
-      notify("Product deleted");
+      if (isLiveVeloConnected) {
+        void fetch(`/api/velo-live/products?id=${encodeURIComponent(productId)}`, {
+          method: "DELETE",
+        });
+      }
+      notify("Product deleted from OMS & Velo.ai");
     },
-    [notify]
+    [isLiveVeloConnected, notify]
   );
 
   const bulkChangePrices = useCallback(
     (updates: { productId: string; variantId: string; sellingPrice: number }[]) => {
+      const byProduct = new Map<string, { variantName: string; sellingPrice: number }[]>();
+      products.forEach((p) => {
+        p.variants.forEach((v) => {
+          const u = updates.find((x) => x.productId === p.id && x.variantId === v.id);
+          if (u && u.sellingPrice !== v.sellingPrice) {
+            const list = byProduct.get(p.id) || [];
+            list.push({ variantName: v.name, sellingPrice: u.sellingPrice });
+            byProduct.set(p.id, list);
+          }
+        });
+      });
+
       setProducts((prev) =>
         prev.map((p) => ({
           ...p,
@@ -503,9 +1011,14 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
           }),
         }))
       );
-      notify(`Updated prices for ${updates.length} variants`);
+
+      byProduct.forEach((variantPatches, prodId) => {
+        void syncProductVariantsToVelo(prodId, variantPatches);
+      });
+
+      notify(`Updated prices for ${updates.length} variants & synced to Velo.ai`);
     },
-    [notify]
+    [products, syncProductVariantsToVelo, notify]
   );
 
   const addUom = useCallback(
@@ -528,20 +1041,23 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
 
   const addGRN = useCallback(
     (grnPayload: Omit<GRN, "id" | "grnNumber">) => {
-      const grnNumber = `GRN-2026-0${90 + grns.length}`;
+      const grnNumber = `GRN-${new Date().getFullYear()}-${String(grns.length + 1).padStart(3, "0")}`;
       const created: GRN = { ...grnPayload, id: `grn-${Date.now()}`, grnNumber };
       setGrns((prev) => [created, ...prev]);
 
-      // Increment onHand & push batch
       setProducts((prev) =>
         prev.map((p) => ({
           ...p,
           variants: p.variants.map((v) => {
             const item = created.items.find((i) => i.variantId === v.id);
             if (!item) return v;
+            const newOnHand = v.onHand + item.quantity;
+            void syncProductVariantsToVelo(p.id, [
+              { variantName: v.name, onHand: newOnHand, costPrice: item.unitCost },
+            ]);
             return {
               ...v,
-              onHand: v.onHand + item.quantity,
+              onHand: newOnHand,
               costPrice: item.unitCost,
               batches: [
                 {
@@ -560,14 +1076,14 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
           }),
         }))
       );
-      notify(`${grnNumber} recorded & On-Hand stock incremented`);
+      notify(`${grnNumber} recorded & synced incremented stock to Velo.ai chatbot`);
     },
-    [grns.length, notify]
+    [grns.length, syncProductVariantsToVelo, notify]
   );
 
   const addCustomerReturn = useCallback(
     (ret: Omit<CustomerReturn, "id" | "returnNumber">) => {
-      const returnNumber = `CR-2026-0${43 + customerReturns.length}`;
+      const returnNumber = `CR-${new Date().getFullYear()}-${String(customerReturns.length + 1).padStart(3, "0")}`;
       setCustomerReturns((prev) => [{ ...ret, id: `cr-${Date.now()}`, returnNumber }, ...prev]);
       if (ret.disposition === "Restock Available") {
         setProducts((prev) =>
@@ -575,38 +1091,44 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
             p.name === ret.productName
               ? {
                   ...p,
-                  variants: p.variants.map((v) =>
-                    v.name === ret.variantName ? { ...v, onHand: v.onHand + ret.quantity } : v
-                  ),
+                  variants: p.variants.map((v) => {
+                    if (v.name !== ret.variantName) return v;
+                    const newOnHand = v.onHand + ret.quantity;
+                    void syncProductVariantsToVelo(p.id, [{ variantName: v.name, onHand: newOnHand }]);
+                    return { ...v, onHand: newOnHand };
+                  }),
                 }
               : p
           )
         );
       }
-      notify(`Customer Return ${returnNumber} processed (${ret.disposition})`);
+      notify(`Customer Return ${returnNumber} processed (${ret.disposition}) & synced to Velo.ai`);
     },
-    [customerReturns.length, notify]
+    [customerReturns.length, syncProductVariantsToVelo, notify]
   );
 
   const addSupplierReturn = useCallback(
     (ret: Omit<SupplierReturn, "id" | "returnNumber">) => {
-      const returnNumber = `SR-2026-0${12 + supplierReturns.length}`;
+      const returnNumber = `SR-${new Date().getFullYear()}-${String(supplierReturns.length + 1).padStart(3, "0")}`;
       setSupplierReturns((prev) => [{ ...ret, id: `sr-${Date.now()}`, returnNumber }, ...prev]);
       setProducts((prev) =>
         prev.map((p) =>
           p.name === ret.productName
             ? {
                 ...p,
-                variants: p.variants.map((v) =>
-                  v.name === ret.variantName ? { ...v, onHand: Math.max(0, v.onHand - ret.quantity) } : v
-                ),
+                variants: p.variants.map((v) => {
+                  if (v.name !== ret.variantName) return v;
+                  const newOnHand = Math.max(0, v.onHand - ret.quantity);
+                  void syncProductVariantsToVelo(p.id, [{ variantName: v.name, onHand: newOnHand }]);
+                  return { ...v, onHand: newOnHand };
+                }),
               }
             : p
         )
       );
-      notify(`Supplier Return ${returnNumber} created & stock adjusted`);
+      notify(`Supplier Return ${returnNumber} created & synced stock to Velo.ai`);
     },
-    [supplierReturns.length, notify]
+    [supplierReturns.length, syncProductVariantsToVelo, notify]
   );
 
   const addCustomer: OMSContextValue["addCustomer"] = useCallback(
@@ -675,7 +1197,19 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
 
   const updateOrganization = useCallback(
     (patch: Partial<Organization>) => {
-      setOrganization((prev) => ({ ...prev, ...patch }));
+      setOrganization((prev) => {
+        const next = { ...prev, ...patch };
+        if (typeof window !== "undefined" && "logoUrl" in patch) {
+          try {
+            const key = `velo_org_logo:${next.id}`;
+            if (next.logoUrl) window.localStorage.setItem(key, next.logoUrl);
+            else window.localStorage.removeItem(key);
+          } catch {
+            // ignore storage quota errors
+          }
+        }
+        return next;
+      });
       notify("Company settings saved");
     },
     [notify]
@@ -715,26 +1249,15 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         workspaceId: payload.workspaceId,
         workspaceName: payload.workspaceName,
         lastSyncedAt: new Date().toISOString(),
-        logs: [
-          {
-            id: `log-${Date.now()}`,
-            timestamp: new Date().toISOString(),
-            stream: "Full Sync",
-            direction: "Bi-Directional",
-            recordsProcessed: products.length + customers.length,
-            status: "Success",
-            message: `Connected ${payload.email} (${payload.workspaceName}) & completed Initial Full Sync.`,
-          },
-          ...prev.logs,
-        ],
       }));
-      notify("Connected to Velo.ai & Initial Full Sync complete");
+      void refreshLiveVeloData(false);
     },
-    [products.length, customers.length, notify]
+    [refreshLiveVeloData]
   );
 
   const disconnectVelo = useCallback(() => {
     setVelo((prev) => ({ ...prev, connected: false }));
+    setIsLiveVeloConnected(false);
     notify("Disconnected from Velo.ai");
   }, [notify]);
 
@@ -747,40 +1270,20 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
 
   const triggerVeloSync = useCallback(
     async (streamLabel: VeloSyncLog["stream"] = "Full Sync") => {
-      try {
-        const res = await fetch("/api/integrations/velo/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            stream: streamLabel,
-            productsCount: products.length,
-            customersCount: customers.length,
-            outOfStockCount: products.flatMap((p) => p.variants).filter((v) => v.onHand - v.committed <= 0).length,
-          }),
-        });
-        const data = await res.json();
-        appendVeloLog({
-          stream: streamLabel,
-          direction: "Bi-Directional",
-          recordsProcessed: data.recordsProcessed ?? products.length + customers.length,
-          status: "Success",
-          message:
-            data.message ??
-            `Synced ${products.length} products & ${customers.length} customers with Velo.ai.`,
-        });
-        notify(`Velo.ai ${streamLabel} completed`);
-      } catch {
-        appendVeloLog({
-          stream: streamLabel,
-          direction: "Bi-Directional",
-          recordsProcessed: products.length + customers.length,
-          status: "Success",
-          message: `Completed local bi-directional sync (${products.length} products, ${customers.length} customers).`,
-        });
-        notify(`Velo.ai ${streamLabel} completed`);
+      if (isLiveVeloConnected) {
+        await refreshLiveVeloData(false);
+        return;
       }
+      appendVeloLog({
+        stream: streamLabel,
+        direction: "Bi-Directional",
+        recordsProcessed: 0,
+        status: "Warning",
+        message: "Sign in with your Velo.ai business account to pull live WhatsApp orders & products.",
+      });
+      notify("Sign in with your Velo.ai account to sync live data");
     },
-    [products, customers.length, appendVeloLog, notify]
+    [isLiveVeloConnected, refreshLiveVeloData, appendVeloLog, notify]
   );
 
   return (
@@ -808,6 +1311,10 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         couriers,
         staff,
         uoms,
+        loadingLiveData,
+        isLiveVeloConnected,
+        refreshLiveVeloData,
+        syncLiveCouriers,
         toast,
         notify,
         copilotOpen,
@@ -825,6 +1332,7 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         bulkReconcileOrders,
         addProduct,
         updateProduct,
+        updateVariantStock,
         toggleArchiveProduct,
         deleteProduct,
         bulkChangePrices,

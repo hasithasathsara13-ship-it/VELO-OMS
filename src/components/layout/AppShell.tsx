@@ -28,7 +28,6 @@ import {
   Sparkles,
   RefreshCw,
   AlertCircle,
-  Shield,
   LogOut,
 } from "lucide-react";
 import { useOMS } from "@/lib/store";
@@ -95,11 +94,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const nonDraftOrders = orders.filter((o) => !o.isDraft);
   const draftCount = orders.filter((o) => o.isDraft).length;
   const inDeliveryCount = nonDraftOrders.filter((o) =>
-    ["Shipped", "Out for Delivery", "Follow-up Needed", "Return Marked"].includes(o.status)
+    ["Packed", "At Dest. Warehouse", "Assigned to Driver", "Re-Route", "Rescheduled"].includes(o.status)
   ).length;
-  const newOrderCount = nonDraftOrders.filter((o) => o.status === "New").length;
+  const newOrderCount = nonDraftOrders.filter((o) => o.status === "Pending").length;
 
-  const pageMeta = PAGE_TITLES[activePath] || PAGE_TITLES[pathname] || { title: "Velo OMS" };
+  const pageMeta =
+    PAGE_TITLES[activePath] ||
+    PAGE_TITLES[pathname] ||
+    (activePath.startsWith("/invoices/")
+      ? {
+          title: "Invoices",
+          subtitle: "Preview, print, or download Invoice, Sales Order, Receipt, or 4×6 Courier Slip (PDF).",
+        }
+      : { title: "Velo OMS" });
 
   const handleQuickSync = async () => {
     setSyncing(true);
@@ -192,11 +199,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Friendly Greeting Block */}
         {!collapsed && (
-          <div className="px-5 pt-1 pb-3">
-            <h2 className="text-[18px] font-semibold leading-snug text-[#0F172A] truncate">
+          <div className="px-4 pt-1 pb-2.5">
+            <h2 className="text-[16px] font-semibold leading-snug text-[#0F172A] truncate">
               {displayName ? `Welcome back, ${displayName}` : "Welcome back"}
             </h2>
-            <p className="text-xs text-[#64748B] mt-0.5 truncate">
+            <p className="text-[11px] text-[#64748B] truncate">
               {user?.email || `${organization.name} • ops desk`}
             </p>
           </div>
@@ -214,7 +221,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = activePath === item.href;
+                  const active =
+                    activePath === item.href ||
+                    (item.href === "/invoices" && activePath.startsWith("/invoices/"));
                   return (
                     <Link
                       key={item.href}
@@ -350,23 +359,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span>Settings</span>
               </Link>
 
-              {user?.isSuperAdmin && (
-                <Link
-                  href="/velo-admin"
-                  prefetch={true}
-                  onClick={() => setOptimisticPath("/velo-admin")}
-                  className={cn(
-                    "flex items-center gap-3 px-3 py-2 rounded-full text-[13.5px] font-semibold transition-colors duration-100",
-                    activePath === "/velo-admin"
-                      ? "bg-[#0F172A] text-white"
-                      : "bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#DBEAFE]"
-                  )}
-                >
-                  <Shield className="w-4 h-4" />
-                  <span>Velo OMS Admin Panel</span>
-                </Link>
-              )}
-
               <button
                 type="button"
                 onClick={() => void signOut()}
@@ -393,17 +385,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Settings className="w-4 h-4" />
             </Link>
-            {user?.isSuperAdmin && (
-              <Link
-                href="/velo-admin"
-                prefetch={true}
-                onClick={() => setOptimisticPath("/velo-admin")}
-                title="Velo Super Admin"
-                className="p-2.5 rounded-full text-[#2563EB] hover:bg-[#EFF6FF] transition-colors"
-              >
-                <Shield className="w-4 h-4" />
-              </Link>
-            )}
             <button
               type="button"
               onClick={() => void signOut()}
@@ -438,18 +419,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            {user?.isSuperAdmin && (
-              <Link
-                href="/velo-admin"
-                prefetch={true}
-                onClick={() => setOptimisticPath("/velo-admin")}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] hover:bg-[#DBEAFE] transition-colors"
-              >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Admin Panel</span>
-              </Link>
-            )}
-
             {/* Live Velo.ai Connection Pill */}
             <Link
               href="/settings?tab=velo"

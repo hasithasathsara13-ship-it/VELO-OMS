@@ -7,6 +7,9 @@ export interface LocalSessionUser {
   providers: string[];
   isSuperAdmin: boolean;
   shopIds?: string[];
+  veloBusinessName?: string;
+  veloWorkspaceId?: string;
+  veloUserId?: string;
   exp: number;
 }
 

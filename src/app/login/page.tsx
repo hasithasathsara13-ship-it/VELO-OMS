@@ -332,12 +332,13 @@ function LoginFormContent() {
             </form>
           )}
 
-          {/* Subscription-gated activation notice (no open self-serve signup) */}
-          <div className="pt-4 border-t border-[#EEF2F7] flex items-start gap-2.5 text-xs text-[#64748B]">
+          {/* Existing Velo.ai Customer Notice */}
+          <div className="pt-4 border-t border-[#EEF2F7] flex items-start gap-2.5 text-xs text-[#475569] bg-[#F8FAFC] -mx-6 -mb-6 sm:-mx-7 sm:-mb-7 px-6 sm:px-7 py-4 rounded-b-[20px]">
             <ShieldCheck className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Velo AI accounts are activated upon subscription confirmation. Need a workspace or
-              multi-store plan? Contact your Velo AI onboarding specialist.
+              <strong className="text-[#0F172A]">Already a Velo.ai WhatsApp customer?</strong> Sign
+              in directly above with your existing Velo.ai email and password — your business
+              workspace links automatically.
             </p>
           </div>
         </div>

@@ -2,22 +2,20 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
-import { Search, FileText, Receipt, Tag, ClipboardList, ExternalLink, Loader2 } from "lucide-react";
+import { Search, FileText, Receipt, Tag, ClipboardList, ExternalLink } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { formatLKR, formatSLDate } from "@/lib/format";
 import { Input, Select, StatusPill } from "@/components/ui/primitives";
-import { openOrderPDF, type OMSDocType } from "@/lib/pdf-documents";
-import type { Order } from "@/types/oms";
+import { ALL_VELO_ORDER_STATUSES } from "@/lib/velo-live/order-status";
 
 export default function InvoicesPage() {
-  const { orders, organization, notify } = useOMS();
+  const { orders } = useOMS();
   const [search, setSearch] = useState("");
   const [orderNum, setOrderNum] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [deliveryDate, setDeliveryDate] = useState("");
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
-  const [generatingKey, setGeneratingKey] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     return orders.filter((o) => {
@@ -41,17 +39,6 @@ export default function InvoicesPage() {
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
-
-  const handleOpenPDF = async (order: Order, type: OMSDocType) => {
-    const key = `${order.id}-${type}`;
-    setGeneratingKey(key);
-    try {
-      await openOrderPDF(order, organization, type);
-      notify(`Opened ${type.replace("-", " ")} PDF for #${order.orderNumber}`);
-    } finally {
-      setGeneratingKey(null);
-    }
-  };
 
   return (
     <div className="space-y-5">
@@ -83,11 +70,9 @@ export default function InvoicesPage() {
           <div className="md:col-span-3">
             <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
               <option value="ALL">All Order Statuses</option>
-              <option value="New">New</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Shipped">Shipped</option>
-              <option value="Delivered">Delivered</option>
-              <option value="Return Marked">Return Marked</option>
+              {ALL_VELO_ORDER_STATUSES.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
             </Select>
           </div>
           <div className="md:col-span-2">
@@ -110,7 +95,7 @@ export default function InvoicesPage() {
             <tbody className="divide-y divide-[#F1F5F9] text-sm">
               {paginated.map((order) => (
                 <tr key={order.id} className="hover:bg-[#F8FAFC]">
-                  <td className="py-3.5 px-3 font-semibold text-[#0F172A]">#{order.orderNumber}</td>
+                  <td className="py-3.5 px-3 font-mono text-xs font-bold text-[#0F172A]">{order.orderNumber}</td>
                   <td className="py-3.5 px-3">
                     <div className="font-medium text-[#0F172A]">{order.customerName}</div>
                     <div className="text-xs text-[#64748B] tabular-nums">{order.customerPhone} • {order.city}</div>
@@ -139,21 +124,19 @@ export default function InvoicesPage() {
                         ] as const
                       ).map((doc) => {
                         const Icon = doc.icon;
-                        const busy = generatingKey === `${order.id}-${doc.type}`;
                         return (
-                          <button
+                          <Link
                             key={doc.type}
-                            onClick={() => void handleOpenPDF(order, doc.type)}
-                            disabled={busy}
+                            href={`/invoices/${encodeURIComponent(order.orderNumber)}?type=${doc.type}`}
                             className={
                               doc.type === "waybill"
-                                ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#0F172A] hover:bg-[#1E293B] text-white cursor-pointer"
-                                : "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] cursor-pointer"
+                                ? "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#0F172A] hover:bg-[#1E293B] text-white"
+                                : "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8]"
                             }
                           >
-                            {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Icon className="w-3 h-3" />}
+                            <Icon className="w-3 h-3" />
                             {doc.label}
-                          </button>
+                          </Link>
                         );
                       })}
                     </div>

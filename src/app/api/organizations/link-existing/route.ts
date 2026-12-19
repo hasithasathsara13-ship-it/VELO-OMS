@@ -10,6 +10,11 @@ import {
   isSupabaseConfigured,
 } from "@/lib/supabase/server";
 import type { OrganizationEntitlement } from "@/lib/auth-org";
+import {
+  authenticateWithVeloAi,
+  isVeloAiSupabaseConfigured,
+  provisionVeloAiCustomerInOms,
+} from "@/lib/velo-sync/auth";
 
 const LinkExistingSchema = z.object({
   email: z.string().trim().email("Enter a valid Velo AI email address"),
@@ -91,6 +96,50 @@ export async function POST(req: Request) {
     });
 
     if (verifyError || !verifyData.user) {
+      // Fallback: check existing Velo.ai WhatsApp Bot Supabase credentials
+      if (isVeloAiSupabaseConfigured()) {
+        const veloCustomer = await authenticateWithVeloAi(email, password);
+        if (veloCustomer) {
+          const { organizationId } = await provisionVeloAiCustomerInOms(veloCustomer, password, adminDb);
+          const linkedShopId = organizationId || veloCustomer.workspaceId;
+
+          if (organizationId && /^[0-9a-f-]{36}$/i.test(ctx.user.id)) {
+            await adminDb
+              .from("user_business_memberships")
+              .upsert(
+                {
+                  user_id: ctx.user.id,
+                  shop_id: organizationId,
+                  role: "owner",
+                  linked_method: "credential_link",
+                },
+                { onConflict: "user_id,shop_id" }
+              )
+              .then(() => null);
+          }
+
+          const linkedOrg: OrganizationEntitlement = {
+            shopId: linkedShopId,
+            name: veloCustomer.businessName,
+            plan: "Velo OMS Pro",
+            subscriptionStatus: "active",
+            subscriptionExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+            role: "owner",
+            linkedMethod: "credential_link",
+            city: veloCustomer.city,
+            monthlyOrderLimit: 2500,
+            messagesSentThisMonth: 0,
+          };
+
+          return NextResponse.json({
+            success: true,
+            linkedOrganizations: [linkedOrg],
+            addedCount: 1,
+            message: `Verified Velo.ai account ${veloCustomer.email} and linked '${veloCustomer.businessName}'.`,
+          });
+        }
+      }
+
       return NextResponse.json(
         { error: "Invalid email or password for the existing Velo AI account." },
         { status: 401 }

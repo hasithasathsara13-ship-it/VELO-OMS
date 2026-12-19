@@ -80,7 +80,7 @@ export function OrganizationSwitcher({ collapsed }: { collapsed: boolean }) {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [menuOpen]);
 
-  const currentOrg: OrganizationEntitlement = activeOrganization ?? {
+  const baseOrg: OrganizationEntitlement = activeOrganization ?? {
     shopId: fallbackOrg.id,
     name: fallbackOrg.name,
     plan: fallbackOrg.plan,
@@ -90,6 +90,13 @@ export function OrganizationSwitcher({ collapsed }: { collapsed: boolean }) {
     role: "owner",
     linkedMethod: "primary",
     city: fallbackOrg.city,
+  };
+  const currentOrg: OrganizationEntitlement = {
+    ...baseOrg,
+    name:
+      fallbackOrg.name && fallbackOrg.name !== "Velo Workspace"
+        ? fallbackOrg.name
+        : baseOrg.name,
   };
 
   const currentStatus = getSubscriptionDisplayStatus(currentOrg);
@@ -182,9 +189,15 @@ export function OrganizationSwitcher({ collapsed }: { collapsed: boolean }) {
           )}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-8 w-8 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-bold text-xs flex items-center justify-center shrink-0">
+            <div className="h-8 w-8 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
               {switchingOrg ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : fallbackOrg.logoUrl ? (
+                <img
+                  src={fallbackOrg.logoUrl}
+                  alt={currentOrg.name}
+                  className="h-full w-full object-contain bg-white p-0.5"
+                />
               ) : (
                 getInitials(currentOrg.name)
               )}

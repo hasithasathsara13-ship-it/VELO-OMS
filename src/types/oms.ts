@@ -1,13 +1,14 @@
 export type OrderStatus =
-  | "New"
-  | "In Progress"
-  | "Shipped"
-  | "Out for Delivery"
-  | "Follow-up Needed"
+  | "Pending"
+  | "Verified"
+  | "Packed"
+  | "At Dest. Warehouse"
+  | "Assigned to Driver"
   | "Delivered"
-  | "Canceled"
-  | "Return Marked"
-  | "Return Received";
+  | "Re-Route"
+  | "Rescheduled"
+  | "Return"
+  | "Cancelled";
 
 export type PaymentStatus = "Pending" | "Paid" | "Partial" | "Refunded";
 export type OrderSource = "Velo AI" | "Manual" | "Website" | "Phone";
@@ -26,6 +27,7 @@ export interface Branch {
 export interface Organization {
   id: string;
   name: string;
+  logoUrl?: string;
   brNumber: string;
   phone: string;
   email: string;
@@ -62,6 +64,8 @@ export interface ProductVariant {
   committed: number;
   incoming: number;
   lowStockThreshold: number;
+  imageUrl?: string;
+  isUnlimitedStock?: boolean;
   batches: ProductBatch[];
 }
 

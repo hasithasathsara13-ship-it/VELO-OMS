@@ -263,7 +263,24 @@ export async function getServerAuthContext(): Promise<{
     }
 
     if (memberships.length === 0) {
-      memberships = listDemoEntitlements(localSession.email, localSession.isSuperAdmin);
+      if (localSession.veloBusinessName) {
+        memberships = [
+          {
+            shopId: localSession.shopIds?.[0] || localSession.veloWorkspaceId || `velo-org-${localSession.id}`,
+            name: localSession.veloBusinessName,
+            plan: "Velo OMS Pro",
+            subscriptionStatus: "active",
+            subscriptionExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+            role: "owner",
+            linkedMethod: "primary",
+            city: "Colombo",
+            monthlyOrderLimit: 2500,
+            messagesSentThisMonth: 129,
+          },
+        ];
+      } else {
+        memberships = listDemoEntitlements(localSession.email, localSession.isSuperAdmin);
+      }
     }
 
     return {

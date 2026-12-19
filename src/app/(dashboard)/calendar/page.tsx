@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, Upload, Download, CalendarDays, Clock } from "lucide-react";
+import { Plus, Download, CalendarDays, Clock } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, formatSLDate, todaySLISO } from "@/lib/format";
 import { Button, Input, Modal, Select } from "@/components/ui/primitives";
@@ -56,8 +56,14 @@ export default function CalendarPage() {
     notify("Downloaded Velo OMS Calendar (.ics)");
   };
 
-  // December 2026 days grid (31 days)
-  const days = Array.from({ length: 31 }, (_, i) => i + 1);
+  const todayIso = todaySLISO();
+  const [calYear, calMonth] = todayIso.split("-").map(Number);
+  const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+  const monthLabel = new Date(calYear, calMonth - 1, 1).toLocaleString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+  const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
 
   return (
     <div className="space-y-5">
@@ -79,11 +85,8 @@ export default function CalendarPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => notify("Import .ics calendar file ready")}>
-            <Upload className="w-3.5 h-3.5" /> Import calendar
-          </Button>
           <Button variant="secondary" size="sm" onClick={handleDownloadICS}>
-            <Download className="w-3.5 h-3.5" /> Download calendar
+            <Download className="w-3.5 h-3.5" /> Download .ics
           </Button>
           <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
             <Plus className="w-3.5 h-3.5" /> Add event
@@ -95,7 +98,7 @@ export default function CalendarPage() {
         <div className="velo-card p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-semibold text-[#0F172A] flex items-center gap-2">
-              <CalendarDays className="w-4 h-4 text-[#2563EB]" /> December 2026
+              <CalendarDays className="w-4 h-4 text-[#2563EB]" /> {monthLabel}
             </h2>
             <span className="text-xs text-[#64748B]">Sri Lanka Standard Time (SLST)</span>
           </div>
@@ -106,14 +109,14 @@ export default function CalendarPage() {
           </div>
           <div className="grid grid-cols-7 gap-2">
             {days.map((day) => {
-              const iso = `2026-12-${String(day).padStart(2, "0")}`;
+              const iso = `${calYear}-${String(calMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
               const evs = calendarEvents.filter((e) => e.date === iso);
               return (
                 <div
                   key={day}
                   className={cn(
                     "min-h-[96px] p-2 rounded-2xl border transition-colors",
-                    day === 12
+                    iso === todayIso
                       ? "bg-[#EFF6FF]/60 border-[#2563EB]"
                       : "bg-[#F8FAFC] border-[#E2E8F0]"
                   )}
@@ -139,6 +142,11 @@ export default function CalendarPage() {
         <div className="velo-card p-5 space-y-3">
           <h3 className="text-base font-semibold text-[#0F172A]">{view} Schedule</h3>
           <div className="divide-y divide-[#F1F5F9]">
+            {calendarEvents.length === 0 && (
+              <div className="py-10 text-center text-sm text-[#64748B]">
+                No operations events scheduled yet. Click &ldquo;Add event&rdquo; to schedule delivery follow-ups, restock arrivals, or expense reminders.
+              </div>
+            )}
             {calendarEvents.map((ev) => (
               <div key={ev.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">

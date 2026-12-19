@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Plus } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
@@ -12,16 +12,23 @@ export default function SupplierReturnsPage() {
   const [open, setOpen] = useState(false);
   const [supplierName, setSupplierName] = useState(suppliers[0]?.name || "");
   const [branchName, setBranchName] = useState(branches[0]?.name || "Main BR1");
-  const [selectedProdIdx, setSelectedProdIdx] = useState(0);
+  const [selectedVariantId, setSelectedVariantId] = useState(products[0]?.variants[0]?.id || "");
   const [qty, setQty] = useState(2);
   const [reason, setReason] = useState("Defective unit found during packing QC");
 
+  useEffect(() => {
+    if (!selectedVariantId && products[0]?.variants[0]?.id) {
+      setSelectedVariantId(products[0].variants[0].id);
+    }
+  }, [products, selectedVariantId]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const p = products[selectedProdIdx] || products[0];
-    const v = p.variants[0];
+    const p = products.find((prod) => prod.variants.some((v) => v.id === selectedVariantId)) || products[0];
+    const v = p?.variants.find((vr) => vr.id === selectedVariantId) || p?.variants[0];
+    if (!p || !v) return;
     addSupplierReturn({
-      supplierName,
+      supplierName: supplierName.trim() || "Direct Supplier",
       branchName,
       date: todaySLISO(),
       productName: p.name,
@@ -59,6 +66,13 @@ export default function SupplierReturnsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F1F5F9]">
+            {supplierReturns.length === 0 && (
+              <tr>
+                <td colSpan={7} className="py-10 text-center text-sm text-[#64748B]">
+                  No supplier returns recorded yet. Recording a return deducts On-Hand stock and syncs live to Velo.ai.
+                </td>
+              </tr>
+            )}
             {supplierReturns.map((sr) => (
               <tr key={sr.id} className="hover:bg-[#F8FAFC]">
                 <td className="py-3.5 px-3 font-mono font-semibold">{sr.returnNumber}</td>
@@ -84,14 +98,18 @@ export default function SupplierReturnsPage() {
         </table>
       </div>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Create Supplier Return" subtitle="Deducts stock from On-Hand and tracks supplier credit">
+      <Modal open={open} onClose={() => setOpen(false)} title="Create Supplier Return" subtitle="Deducts stock from On-Hand, syncs live to Velo.ai chatbot, and tracks supplier credit">
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <label className="text-xs font-medium text-[#475569]">
               Supplier
-              <Select value={supplierName} onChange={(e) => setSupplierName(e.target.value)} className="mt-1">
-                {suppliers.map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
-              </Select>
+              {suppliers.length > 0 ? (
+                <Select value={supplierName} onChange={(e) => setSupplierName(e.target.value)} className="mt-1">
+                  {suppliers.map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
+                </Select>
+              ) : (
+                <Input value={supplierName} onChange={(e) => setSupplierName(e.target.value)} className="mt-1" placeholder="Supplier name" />
+              )}
             </label>
             <label className="text-xs font-medium text-[#475569]">
               Branch
@@ -102,9 +120,15 @@ export default function SupplierReturnsPage() {
           </div>
           <div className="grid grid-cols-3 gap-3">
             <label className="col-span-2 text-xs font-medium text-[#475569]">
-              Product
-              <Select value={selectedProdIdx} onChange={(e) => setSelectedProdIdx(Number(e.target.value))} className="mt-1">
-                {products.map((p, idx) => <option key={p.id} value={idx}>{p.name}</option>)}
+              Product &amp; Variant
+              <Select value={selectedVariantId} onChange={(e) => setSelectedVariantId(e.target.value)} className="mt-1">
+                {products.flatMap((p) =>
+                  p.variants.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {p.name} — {v.name} (Stock: {v.onHand})
+                    </option>
+                  ))
+                )}
               </Select>
             </label>
             <label className="text-xs font-medium text-[#475569]">

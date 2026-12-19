@@ -14,10 +14,13 @@ export default function CustomerReturnsPage() {
   const [disposition, setDisposition] = useState<"Restock Available" | "Damaged / Quarantine">("Restock Available");
   const [reason, setReason] = useState("Courier RTO — Customer unreachable");
 
+  const liveReturnedOrders = orders.filter((o) => !o.isDraft && o.status === "Return");
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const order = orders.find((o) => o.id === orderId) || orders[0];
-    const item = order.items[0];
+    const item = order?.items[0];
+    if (!order || !item) return;
     addCustomerReturn({
       orderNumber: order.orderNumber,
       customerName: order.customerName,
@@ -57,11 +60,37 @@ export default function CustomerReturnsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F1F5F9]">
+            {liveReturnedOrders.length === 0 && customerReturns.length === 0 && (
+              <tr>
+                <td colSpan={6} className="py-10 text-center text-sm text-[#64748B]">
+                  No returned orders or RTO parcels recorded yet.
+                </td>
+              </tr>
+            )}
+            {liveReturnedOrders.map((o) => (
+              <tr key={`live-ret-${o.id}`} className="hover:bg-[#F8FAFC]">
+                <td className="py-3.5 px-3 font-mono text-xs font-semibold text-[#DC2626]">RTO-LIVE</td>
+                <td className="py-3.5 px-3">
+                  <div className="font-semibold text-[#0F172A]">{o.orderNumber} • {o.customerName}</div>
+                  <div className="text-xs text-[#64748B] tabular-nums">{o.customerPhone}</div>
+                </td>
+                <td className="py-3.5 px-3 text-xs">
+                  {o.items.map((i) => `${i.quantity}× ${i.productName}`).join(", ")}
+                </td>
+                <td className="py-3.5 px-3">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]">
+                    <RotateCcw className="w-3 h-3" /> Courier Returned (Deducted from P&amp;L)
+                  </span>
+                </td>
+                <td className="py-3.5 px-3 text-xs text-[#64748B]">{o.notes || `${o.courierPartner} RTO`}</td>
+                <td className="py-3.5 px-3 text-right text-xs tabular-nums text-[#64748B]">{formatSLDate(o.orderDate)}</td>
+              </tr>
+            ))}
             {customerReturns.map((cr) => (
               <tr key={cr.id} className="hover:bg-[#F8FAFC]">
                 <td className="py-3.5 px-3 font-mono font-semibold">{cr.returnNumber}</td>
                 <td className="py-3.5 px-3">
-                  <div className="font-semibold text-[#0F172A]">#{cr.orderNumber} • {cr.customerName}</div>
+                  <div className="font-semibold text-[#0F172A]">{cr.orderNumber} • {cr.customerName}</div>
                   <div className="text-xs text-[#64748B] tabular-nums">{cr.customerPhone}</div>
                 </td>
                 <td className="py-3.5 px-3 text-xs">
@@ -92,8 +121,8 @@ export default function CustomerReturnsPage() {
           <label className="block text-xs font-medium text-[#475569]">
             Select Order
             <Select value={orderId} onChange={(e) => setOrderId(e.target.value)} className="mt-1">
-              {orders.filter((o) => !o.isDraft).map((o) => (
-                <option key={o.id} value={o.id}>#{o.orderNumber} — {o.customerName} ({o.city})</option>
+              {orders.filter((o) => !o.isDraft).slice(0, 150).map((o) => (
+                <option key={o.id} value={o.id}>{o.orderNumber} — {o.customerName} ({o.city})</option>
               ))}
             </Select>
           </label>

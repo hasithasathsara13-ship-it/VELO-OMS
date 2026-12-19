@@ -11,7 +11,6 @@ import {
   VolumeX,
   PlusCircle,
   Loader2,
-  Command,
 } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, todaySLISO } from "@/lib/format";
@@ -261,7 +260,7 @@ export function VeloBrainCopilot() {
       paymentStatus: "Pending",
       paidAmount: 0,
       paymentMethod: "COD",
-      status: "New",
+      status: "Pending",
       source: "Velo AI",
       priority: false,
       isDraft: true,
@@ -290,25 +289,7 @@ export function VeloBrainCopilot() {
 
   return (
     <>
-      {/* Floating bottom-right trigger pill */}
-      {!copilotOpen && (
-        <button
-          onClick={() => setCopilotOpen(true)}
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 bg-[#0F172A] hover:bg-[#1E293B] text-white pl-4 pr-5 py-3 rounded-full shadow-xl border border-[#1E293B] transition-all cursor-pointer group"
-        >
-          <span className="h-7 w-7 rounded-full bg-[#2563EB] flex items-center justify-center shadow-inner">
-            <Sparkles className="w-4 h-4 text-white" />
-          </span>
-          <div className="text-left">
-            <div className="text-sm font-semibold leading-tight">Velo Brain</div>
-            <div className="text-[10px] text-[#CBD5E1] flex items-center gap-1">
-              <Command className="w-2.5 h-2.5" /> K • Voice & AI
-            </div>
-          </div>
-        </button>
-      )}
-
-      {/* Persistent Slide-Over / Floating Panel */}
+      {/* Persistent Slide-Over / Floating Panel (opened via top bar 'Ask Velo Brain' or Ctrl+K / Cmd+K) */}
       {copilotOpen && (
         <div className="fixed bottom-5 right-5 z-50 w-[430px] max-w-[calc(100vw-2rem)] h-[640px] max-h-[calc(100vh-3rem)] bg-[#0F172A] text-[#F8FAFC] rounded-[24px] border border-[#1E293B] shadow-2xl flex flex-col overflow-hidden">
           {/* Dark Espresso Header matching screenshot's dark spotlight card */}

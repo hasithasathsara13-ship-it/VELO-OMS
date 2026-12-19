@@ -49,36 +49,38 @@ export function Button({
 
 export function StatusPill({ status }: { status: OrderStatus }) {
   const styles: Record<OrderStatus, string> = {
-    New: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]",
-    "In Progress": "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
-    Shipped: "bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]",
-    "Out for Delivery": "bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]",
-    "Follow-up Needed": "bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]",
+    Pending: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]",
+    Verified: "bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]",
+    Packed: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
+    "At Dest. Warehouse": "bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]",
+    "Assigned to Driver": "bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]",
     Delivered: "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]",
-    Canceled: "bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]",
-    "Return Marked": "bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]",
-    "Return Received": "bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]",
+    "Re-Route": "bg-[#FFF7ED] text-[#C2410C] border-[#FED7AA]",
+    Rescheduled: "bg-[#F5F3FF] text-[#6D28D9] border-[#DDD6FE]",
+    Return: "bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]",
+    Cancelled: "bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]",
   };
   const dotColors: Record<OrderStatus, string> = {
-    New: "bg-[#2563EB]",
-    "In Progress": "bg-[#F59E0B]",
-    Shipped: "bg-[#4F46E5]",
-    "Out for Delivery": "bg-[#06B6D4]",
-    "Follow-up Needed": "bg-[#EA580C]",
+    Pending: "bg-[#2563EB]",
+    Verified: "bg-[#06B6D4]",
+    Packed: "bg-[#F59E0B]",
+    "At Dest. Warehouse": "bg-[#4F46E5]",
+    "Assigned to Driver": "bg-[#0284C7]",
     Delivered: "bg-[#10B981]",
-    Canceled: "bg-[#64748B]",
-    "Return Marked": "bg-[#EF4444]",
-    "Return Received": "bg-[#7C3AED]",
+    "Re-Route": "bg-[#EA580C]",
+    Rescheduled: "bg-[#7C3AED]",
+    Return: "bg-[#EF4444]",
+    Cancelled: "bg-[#64748B]",
   };
 
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border whitespace-nowrap",
-        styles[status]
+        styles[status] || "bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]"
       )}
     >
-      <span className={cn("h-1.5 w-1.5 rounded-full", dotColors[status])} />
+      <span className={cn("h-1.5 w-1.5 rounded-full", dotColors[status] || "bg-[#64748B]")} />
       {status}
     </span>
   );

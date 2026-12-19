@@ -283,7 +283,7 @@ export async function handleInboundVeloOrder(payload: {
     productCost,
     paymentMethod: payload.payment_method || "COD",
     paymentStatus: "Pending",
-    status: "New",
+    status: "Pending",
     source: "Velo AI",
     isDraft: false,
     notes: payload.notes,

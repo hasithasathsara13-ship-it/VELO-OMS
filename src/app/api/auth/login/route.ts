@@ -15,6 +15,12 @@ import {
 } from "@/lib/supabase/server";
 import { checkUserIsSuperAdmin } from "@/lib/supabase/auth-helpers";
 import { verifyDemoCustomerCredentials } from "@/lib/velo-admin-demo-store";
+import {
+  authenticateWithVeloAi,
+  isVeloAiSupabaseConfigured,
+  provisionVeloAiCustomerInOms,
+} from "@/lib/velo-sync/auth";
+import { encodeVeloLiveCookie, VELO_AI_LIVE_COOKIE } from "@/lib/velo-live/session";
 
 const LoginSchema = z.object({
   email: z.string().trim().email("Enter a valid email address"),
@@ -111,34 +117,94 @@ export async function POST(req: Request) {
       return res;
     }
 
-    // 2. Live Supabase Email/Password sign-in when configured
-    if (isSupabaseConfigured()) {
-      const supabase = await createSupabaseServerClient();
-      if (supabase) {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error || !data.user) {
-          return NextResponse.json(
-            { error: error?.message || "Invalid email or password." },
-            { status: 401 }
-          );
+    // 2. Priority: Authenticate against Velo.ai WhatsApp Bot Supabase FIRST if configured
+    //    so existing Velo.ai customers (e.g. Home Mart LK) ALWAYS receive their live Velo.ai session cookie!
+    if (isVeloAiSupabaseConfigured()) {
+      const veloCustomer = await authenticateWithVeloAi(email, password);
+      if (veloCustomer) {
+        let omsUserId = `velo-${veloCustomer.veloUserId}`;
+        let organizationId: string | null = null;
+
+        if (hasServiceRoleKey()) {
+          const adminDb = createSupabaseAdminClient();
+          if (adminDb) {
+            const provisioned = await provisionVeloAiCustomerInOms(veloCustomer, password, adminDb);
+            omsUserId = provisioned.omsUserId;
+            organizationId = provisioned.organizationId;
+          }
         }
 
-        const adminOrUser = createSupabaseAdminClient() ?? supabase;
-        const isSuperAdmin = await checkUserIsSuperAdmin(data.user, adminOrUser);
-        const redirectTo = requestedNext || (isSuperAdmin ? "/velo-admin" : "/dashboard");
+        const token = await signLocalSessionToken({
+          id: omsUserId,
+          email: veloCustomer.email,
+          fullName: veloCustomer.fullName,
+          providers: ["email", "velo_ai"],
+          isSuperAdmin: false,
+          shopIds: organizationId ? [organizationId] : [veloCustomer.workspaceId],
+          veloBusinessName: veloCustomer.businessName,
+          veloWorkspaceId: veloCustomer.workspaceId,
+          veloUserId: veloCustomer.veloUserId,
+        });
 
+        const liveCookieVal = encodeVeloLiveCookie({
+          accessToken: veloCustomer.accessToken,
+          refreshToken: veloCustomer.refreshToken || "",
+          shopId: veloCustomer.workspaceId,
+          veloUserId: veloCustomer.veloUserId,
+          email: veloCustomer.email,
+          businessName: veloCustomer.businessName,
+        });
+
+        const redirectTo = requestedNext || "/dashboard";
         const res = NextResponse.json({
           success: true,
-          isSuperAdmin,
+          isSuperAdmin: false,
+          isVeloAiCustomer: true,
+          businessName: veloCustomer.businessName,
           redirectTo,
         });
-        // Clear any stale local session cookie when signing in via Supabase
-        res.cookies.delete(VELO_SESSION_COOKIE);
+        res.cookies.set(VELO_SESSION_COOKIE, token, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 7,
+        });
+        res.cookies.set(VELO_AI_LIVE_COOKIE, liveCookieVal, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: 60 * 60 * 24 * 7,
+        });
         return res;
       }
     }
 
-    // 3. Local/preview mode: allow customers provisioned inside /velo-admin to log in
+    // 3. Live Velo OMS Supabase Email/Password sign-in when configured
+    let omsSupabaseError: string | null = null;
+    if (isSupabaseConfigured()) {
+      const supabase = await createSupabaseServerClient();
+      if (supabase) {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (!error && data.user) {
+          const adminOrUser = createSupabaseAdminClient() ?? supabase;
+          const isSuperAdmin = await checkUserIsSuperAdmin(data.user, adminOrUser);
+          const redirectTo = requestedNext || (isSuperAdmin ? "/velo-admin" : "/dashboard");
+
+          const res = NextResponse.json({
+            success: true,
+            isSuperAdmin,
+            redirectTo,
+          });
+          res.cookies.delete(VELO_SESSION_COOKIE);
+          return res;
+        }
+        omsSupabaseError = error?.message || null;
+      }
+    }
+
+    // 4. Local/preview mode: allow customers provisioned inside /velo-admin to log in
     const demoUser = verifyDemoCustomerCredentials(email, password);
     if (demoUser) {
       const token = await signLocalSessionToken({
@@ -166,7 +232,7 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json(
-      { error: "Invalid email or password." },
+      { error: omsSupabaseError || "Invalid email or password." },
       { status: 401 }
     );
   } catch (err) {

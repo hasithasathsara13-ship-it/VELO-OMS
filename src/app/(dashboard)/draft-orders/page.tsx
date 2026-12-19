@@ -1,14 +1,86 @@
 "use client";
 
-import React from "react";
-import { CheckCircle2, Sparkles, Trash2, MessageSquare, ArrowRight } from "lucide-react";
+import React, { useState } from "react";
+import { CheckCircle2, Sparkles, Trash2, MessageSquare, ArrowRight, Plus } from "lucide-react";
 import { useOMS } from "@/lib/store";
-import { formatLKR, formatSLDateTime } from "@/lib/format";
-import { Button } from "@/components/ui/primitives";
+import { formatLKR, formatSLDateTime, normalizeSLPhone, todaySLISO } from "@/lib/format";
+import { Button, Input, Modal, Select } from "@/components/ui/primitives";
 
 export default function DraftOrdersPage() {
-  const { orders, convertDraftToOrder, deleteOrder, setCopilotOpen } = useOMS();
+  const { orders, products, branches, addOrder, convertDraftToOrder, deleteOrder, setCopilotOpen } = useOMS();
   const drafts = orders.filter((o) => o.isDraft);
+
+  const [newOpen, setNewOpen] = useState(false);
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [city, setCity] = useState("Colombo");
+  const [variantId, setVariantId] = useState("");
+  const [qty, setQty] = useState(1);
+  const [deliveryFee, setDeliveryFee] = useState(350);
+  const [notes, setNotes] = useState("");
+
+  const handleCreateDraft = (e: React.FormEvent) => {
+    e.preventDefault();
+    const prod = products.find((p) => p.variants.some((v) => v.id === variantId)) || products[0];
+    const variant = prod?.variants.find((v) => v.id === variantId) || prod?.variants[0];
+    const subtotal = variant ? variant.sellingPrice * qty : 0;
+    const productCost = variant ? variant.costPrice * qty : 0;
+    const total = subtotal + deliveryFee;
+
+    addOrder({
+      customerId: `cust-${Date.now()}`,
+      customerName: customerName.trim(),
+      customerPhone: normalizeSLPhone(customerPhone),
+      deliveryAddress: deliveryAddress.trim(),
+      city: city.trim() || "Colombo",
+      district: city.trim() || "Colombo",
+      branchId: branches[0]?.id || "br-main",
+      orderDate: new Date().toISOString(),
+      deliveryDate: todaySLISO(),
+      status: "Pending",
+      paymentStatus: "Pending",
+      paymentMethod: "COD",
+      source: "Manual",
+      handler: "Staff",
+      courierPartner: "Unassigned",
+      trackingNo: "",
+      priority: false,
+      isDraft: true,
+      subtotal,
+      deliveryFee,
+      discount: 0,
+      total,
+      productCost,
+      paidAmount: 0,
+      contactAttempts: 0,
+      comments: [],
+      notes,
+      items: variant && prod
+        ? [
+            {
+              id: `di-${Date.now()}`,
+              productId: prod.id,
+              variantId: variant.id,
+              productName: prod.name,
+              variantName: variant.name,
+              sku: variant.sku,
+              quantity: qty,
+              unitPrice: variant.sellingPrice,
+              unitCost: variant.costPrice,
+              total: variant.sellingPrice * qty,
+            },
+          ]
+        : [],
+    });
+
+    setNewOpen(false);
+    setCustomerName("");
+    setCustomerPhone("");
+    setDeliveryAddress("");
+    setNotes("");
+    setQty(1);
+  };
 
   return (
     <div className="space-y-5">
@@ -18,12 +90,17 @@ export default function DraftOrdersPage() {
             {drafts.length} Pending Drafts
           </span>
           <span className="text-xs text-[#64748B]">
-            Stock is not reserved until converted to a Confirmed Order
+            Stock is not reserved until converted to a Confirmed Order (syncs live to Velo.ai)
           </span>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setCopilotOpen(true)}>
-          <Sparkles className="w-3.5 h-3.5 text-[#60A5FA]" /> Paste WhatsApp Order in Velo Brain
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setCopilotOpen(true)}>
+            <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" /> Paste WhatsApp Order in Velo Brain
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => setNewOpen(true)}>
+            <Plus className="w-3.5 h-3.5" /> New Draft
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -87,10 +164,67 @@ export default function DraftOrdersPage() {
 
         {drafts.length === 0 && (
           <div className="lg:col-span-2 velo-card p-12 text-center text-sm text-[#64748B]">
-            All draft orders have been confirmed! Incoming incomplete WhatsApp orders from Velo.ai will appear here.
+            No pending draft orders. Click &ldquo;New Draft&rdquo; or paste an incomplete WhatsApp message into Velo Brain to hold an order before confirming.
           </div>
         )}
       </div>
+
+      <Modal open={newOpen} onClose={() => setNewOpen(false)} title="Create Draft Order" subtitle="Hold incomplete WhatsApp or phone orders before pushing live to Velo.ai">
+        <form onSubmit={handleCreateDraft} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="text-xs font-medium text-[#475569]">
+              Customer Name *
+              <Input required value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="mt-1" placeholder="e.g. Nimal Perera" />
+            </label>
+            <label className="text-xs font-medium text-[#475569]">
+              Phone (+94 / 07X) *
+              <Input required value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="mt-1" placeholder="0771234567" />
+            </label>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <label className="col-span-2 text-xs font-medium text-[#475569]">
+              Delivery Address *
+              <Input required value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} className="mt-1" placeholder="Street, Town" />
+            </label>
+            <label className="text-xs font-medium text-[#475569]">
+              City *
+              <Input required value={city} onChange={(e) => setCity(e.target.value)} className="mt-1" />
+            </label>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <label className="col-span-2 text-xs font-medium text-[#475569]">
+              Product Variant
+              <Select value={variantId} onChange={(e) => setVariantId(e.target.value)} className="mt-1">
+                {products.flatMap((p) =>
+                  p.variants.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {p.name} — {v.name} ({formatLKR(v.sellingPrice)})
+                    </option>
+                  ))
+                )}
+              </Select>
+            </label>
+            <label className="text-xs font-medium text-[#475569]">
+              Qty
+              <Input type="number" min={1} value={qty} onChange={(e) => setQty(Number(e.target.value))} className="mt-1" />
+            </label>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <label className="text-xs font-medium text-[#475569]">
+              Delivery Fee (Rs)
+              <Input type="number" min={0} value={deliveryFee} onChange={(e) => setDeliveryFee(Number(e.target.value))} className="mt-1" />
+            </label>
+            <label className="col-span-2 text-xs font-medium text-[#475569]">
+              WhatsApp / Call Notes
+              <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="mt-1" placeholder="e.g. Waiting for customer landmark confirmation" />
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="secondary" onClick={() => setNewOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="primary">Save as Draft</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

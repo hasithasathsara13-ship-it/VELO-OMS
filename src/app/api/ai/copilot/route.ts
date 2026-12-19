@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI, Type, type FunctionDeclaration } from "@google/genai";
 import { ageInDays, formatLKR, normalizeSLPhone } from "@/lib/format";
+import { isInDeliveryStatus, summarizeOrderFinancials } from "@/lib/velo-live/order-status";
 import type { Customer, Expense, Order, OtherIncome, Product } from "@/types/oms";
 
 interface CopilotSnapshot {
@@ -108,28 +109,40 @@ const COPILOT_TOOLS: FunctionDeclaration[] = [
 // TOOL EXECUTION HANDLERS
 // ============================================================================
 function executeTool(name: string, args: Record<string, unknown>, data: CopilotSnapshot): { summary: Record<string, unknown>; card: ToolResultCard } {
-  const activeOrders = data.orders.filter((o) => !o.isDraft && o.status !== "Canceled" && o.status !== "Return Received");
+  const activeOrders = data.orders.filter((o) => !o.isDraft && o.status !== "Cancelled" && o.status !== "Return");
 
   if (name === "get_profit_and_loss") {
-    const orderTotal = activeOrders.reduce((s, o) => s + o.total, 0);
-    const productCost = activeOrders.reduce((s, o) => s + o.productCost, 0);
-    const deliveryCost = activeOrders.reduce((s, o) => s + o.deliveryFee, 0);
-    const grossProfit = orderTotal - productCost - deliveryCost;
+    const fin = summarizeOrderFinancials(data.orders);
+    const grossProfit = fin.deliveredRevenue - fin.deliveredProductCost - fin.deliveredDeliveryCost - fin.returnShippingLoss;
     const otherInc = data.otherIncome.reduce((s, i) => s + i.amount, 0);
     const totalExp = data.expenses.reduce((s, e) => s + e.amount, 0);
     const netProfit = grossProfit + otherInc - totalExp;
 
     return {
-      summary: { orderTotal, productCost, deliveryCost, grossProfit, otherInc, totalExp, netProfit, orderCount: activeOrders.length },
+      summary: {
+        grossBookings: fin.grossBookings,
+        returnedRevenue: fin.returnedRevenue,
+        cancelledRevenue: fin.cancelledRevenue,
+        returnShippingLoss: fin.returnShippingLoss,
+        deliveredRevenue: fin.deliveredRevenue,
+        productCost: fin.deliveredProductCost,
+        deliveryCost: fin.deliveredDeliveryCost,
+        grossProfit,
+        otherInc,
+        totalExp,
+        netProfit,
+        deliveredCount: fin.deliveredCount,
+        returnedCount: fin.returnedCount,
+      },
       card: {
         type: "pnl",
-        title: `Profit & Loss Summary (${String(args.period || "This Month")})`,
+        title: `Realized P&L (Returns Deducted • ${String(args.period || "Live")})`,
         metrics: [
-          { label: "Order Total", value: formatLKR(orderTotal), tone: "neutral" },
-          { label: "Product Cost (COGS)", value: formatLKR(productCost), tone: "negative" },
-          { label: "Delivery Cost", value: formatLKR(deliveryCost), tone: "negative" },
-          { label: "Operating Expenses", value: formatLKR(totalExp), tone: "negative" },
-          { label: "Gross Profit", value: formatLKR(grossProfit), tone: "positive" },
+          { label: `Delivered Revenue (${fin.deliveredCount})`, value: formatLKR(fin.deliveredRevenue), tone: "neutral" },
+          { label: `Returns Deducted (${fin.returnedCount})`, value: `-${formatLKR(fin.returnedRevenue)}`, tone: "negative" },
+          { label: "Product Cost (COGS)", value: formatLKR(fin.deliveredProductCost), tone: "negative" },
+          { label: "Delivery + RTO Loss", value: formatLKR(fin.deliveredDeliveryCost + fin.returnShippingLoss), tone: "negative" },
+          { label: "Gross Profit", value: formatLKR(grossProfit), tone: grossProfit >= 0 ? "positive" : "negative" },
           { label: "Net Profit", value: formatLKR(netProfit), tone: netProfit >= 0 ? "positive" : "negative" },
         ],
       },
@@ -203,7 +216,7 @@ function executeTool(name: string, args: Record<string, unknown>, data: CopilotS
   if (name === "get_delivery_bottlenecks") {
     const minDays = Number(args.min_age_days ?? 5);
     const delayed = data.orders
-      .filter((o) => !o.isDraft && ["Shipped", "Out for Delivery", "Follow-up Needed", "Return Marked"].includes(o.status))
+      .filter((o) => !o.isDraft && isInDeliveryStatus(o.status))
       .map((o) => ({ order: o, age: ageInDays(o.orderDate) }))
       .filter((x) => x.age >= minDays)
       .sort((a, b) => b.age - a.age);
@@ -307,17 +320,18 @@ function localIntentFallback(message: string, data: CopilotSnapshot): { reply: s
   const lang = detectLanguage(message);
 
   if (/(profit|loss|net|p&l|laba|alaaba|expense|income|லாபம்|நட்டம்|ලාභ)/i.test(lower)) {
-    const { summary, card } = executeTool("get_profit_and_loss", { period: "This Month" }, data);
-    const net = formatLKR(Number(summary.netProfit));
-    const rev = formatLKR(Number(summary.orderTotal));
+    const { summary, card } = executeTool("get_profit_and_loss", { period: "Live" }, data);
+    const net = formatLKR(Number(summary.netProfit || 0));
+    const rev = formatLKR(Number(summary.deliveredRevenue || 0));
+    const ret = formatLKR(Number(summary.returnedRevenue || 0));
     const reply =
       lang === "singlish"
-        ? `Me mase mulu Order Total eka ${rev}. COGS, delivery cost saha expenses adu karama Net Profit eka ${net} wenawa.`
+        ? `Delivered revenue eka ${rev} (Returns ${ret} adu karala). COGS, delivery saha return loss adu karama Net Profit eka ${net} wenawa.`
         : lang === "sinhala"
-          ? `මෙම මාසයේ මුළු විකුණුම් ආදායම ${rev} වන අතර, නිෂ්පාදන වියදම්, බෙදාහැරීම් සහ අනෙකුත් වියදම් අඩු කළ පසු ශුද්ධ ලාභය ${net} වේ.`
+          ? `බෙදාහැරීම් අවසන් වූ ආදායම ${rev} තියෙනවා, රිටර්න් ${ret} අඩු කරලා. සියලු වියදම් අඩු කරාම ශුද්ධ ලාභය ${net} වෙනවා.`
           : lang === "tamil"
-            ? `இந்த மாத மொத்த ஆர்டர் வருமானம் ${rev}. செலவுகள் அனைத்தையும் கழித்த பிறகு நிகர லாபம் ${net} ஆகும்.`
-            : `This month's Order Total is ${rev}. After deducting product cost (COGS), delivery fees, and operating expenses, your Net Profit is ${net}.`;
+            ? `டெலிவரி செய்யப்பட்ட வருமானம் ${rev} (ரிட்டர்ன் ${ret} கழிக்கப்பட்டது). நிகர லாபம் ${net} ஆகும்.`
+            : `Realized Delivered Revenue is ${rev} (after deducting ${ret} in returns). After COGS, delivery fees, return shipping loss, and expenses, Net Profit is ${net}.`;
     return { reply, card };
   }
 

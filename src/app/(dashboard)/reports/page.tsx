@@ -6,6 +6,7 @@ import { useOMS } from "@/lib/store";
 import { formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
 import { Input, Modal } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
+import { summarizeOrderFinancials } from "@/lib/velo-live/order-status";
 
 type ReportRow = Record<string, string | number>;
 
@@ -71,7 +72,8 @@ export default function ReportsPage() {
   const [toDate, setToDate] = useState("2026-12-12");
   const [preview, setPreview] = useState<{ title: string; rows: ReportRow[] } | null>(null);
 
-  const validSales = orders.filter((o) => !o.isDraft && o.status !== "Canceled" && o.status !== "Return Received");
+  const validSales = orders.filter((o) => !o.isDraft && o.status !== "Cancelled" && o.status !== "Return");
+  const returnedOrdersList = orders.filter((o) => !o.isDraft && o.status === "Return");
 
   const buildReportRows = (id: string): ReportRow[] => {
     switch (id) {
@@ -120,17 +122,20 @@ export default function ReportsPage() {
           "Amount (LKR)": e.amount,
         }));
       case "pnl": {
-        const rev = validSales.reduce((s, o) => s + o.total, 0);
-        const cogs = validSales.reduce((s, o) => s + o.productCost, 0);
-        const del = validSales.reduce((s, o) => s + o.deliveryFee, 0);
+        const fin = summarizeOrderFinancials(orders);
         const exp = expenses.reduce((s, e) => s + e.amount, 0);
+        const gross = fin.deliveredRevenue - fin.deliveredProductCost - fin.deliveredDeliveryCost - fin.returnShippingLoss;
         return [
-          { Metric: "Order Total", "Amount (LKR)": rev },
-          { Metric: "Product Cost (COGS)", "Amount (LKR)": -cogs },
-          { Metric: "Delivery Cost", "Amount (LKR)": -del },
-          { Metric: "Gross Profit", "Amount (LKR)": rev - cogs - del },
+          { Metric: "Gross Bookings (All Orders)", "Amount (LKR)": fin.grossBookings },
+          { Metric: `Returns Deducted (${fin.returnedCount})`, "Amount (LKR)": -fin.returnedRevenue },
+          { Metric: `Cancelled Deducted (${fin.cancelledCount})`, "Amount (LKR)": -fin.cancelledRevenue },
+          { Metric: `Delivered Revenue (${fin.deliveredCount})`, "Amount (LKR)": fin.deliveredRevenue },
+          { Metric: "Product Cost (COGS)", "Amount (LKR)": -fin.deliveredProductCost },
+          { Metric: "Delivery Cost", "Amount (LKR)": -fin.deliveredDeliveryCost },
+          { Metric: "Return Shipping Loss", "Amount (LKR)": -fin.returnShippingLoss },
+          { Metric: "Gross Profit", "Amount (LKR)": gross },
           { Metric: "Operating Expenses", "Amount (LKR)": -exp },
-          { Metric: "Net Profit", "Amount (LKR)": rev - cogs - del - exp },
+          { Metric: "Net Profit", "Amount (LKR)": gross - exp },
         ];
       }
       case "customers":
@@ -193,15 +198,28 @@ export default function ReportsPage() {
             "Delivery Status": o.status,
           }));
       case "returns":
-        return customerReturns.map((r) => ({
-          "Return #": r.returnNumber,
-          "Order #": `#${r.orderNumber}`,
-          Customer: r.customerName,
-          Product: r.productName,
-          Qty: r.quantity,
-          Disposition: r.disposition,
-          Reason: r.reason,
-        }));
+        return [
+          ...returnedOrdersList.map((o) => ({
+            "Return / Order #": o.orderNumber,
+            Customer: o.customerName,
+            Phone: o.customerPhone,
+            Product: o.items.map((i) => `${i.productName} x${i.quantity}`).join(", "),
+            "Deducted Total": o.total,
+            "Courier Loss": o.deliveryFee || 350,
+            Courier: o.courierPartner,
+            Reason: o.notes || "Courier RTO / Returned",
+          })),
+          ...customerReturns.map((r) => ({
+            "Return / Order #": `${r.returnNumber} (${r.orderNumber})`,
+            Customer: r.customerName,
+            Phone: r.customerPhone,
+            Product: `${r.productName} x${r.quantity}`,
+            "Deducted Total": 0,
+            "Courier Loss": 0,
+            Courier: "Manual Return",
+            Reason: r.reason,
+          })),
+        ];
       default:
         return validSales
           .filter((o) => o.paidAmount > 0)

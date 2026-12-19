@@ -13,13 +13,13 @@ import {
   resolveActiveOrganization,
   sanitizeRedirectPath,
   type OrganizationEntitlement,
-} from "../src/lib/auth-org";
+} from "../src/lib/auth-org.ts";
 import {
   deriveDisplayName,
   isMatchingAdminCredentials,
   signLocalSessionToken,
   verifyLocalSessionToken,
-} from "../src/lib/local-auth";
+} from "../src/lib/local-auth.ts";
 
 const NOW = new Date("2026-12-12T12:00:00.000Z");
 

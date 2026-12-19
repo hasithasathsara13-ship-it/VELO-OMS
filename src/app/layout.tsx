@@ -1,22 +1,10 @@
 import type { Metadata } from "next";
-import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { WorkspaceProvider } from "@/lib/workspace-context";
 import { OMSProvider } from "@/lib/store";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
-});
-
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-jakarta",
-});
-
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "https://oms.veloai.pro"),
   title: "Velo OMS — AI-Native Order Management for Sri Lanka",
   description:
     "End-to-end Sri Lankan e-commerce & social-commerce OMS synced in real time with Velo.ai WhatsApp automation.",
@@ -27,8 +15,19 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jakarta.variable}`}>
-      <body className="font-[family-name:var(--font-inter)] bg-[#F5F7FB] text-[#0F172A] antialiased selection:bg-[#DBEAFE] selection:text-[#0F172A]">
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+          rel="stylesheet"
+        />
+      </head>
+      <body
+        style={{ fontFamily: "'Inter', system-ui, -apple-system, sans-serif" }}
+        className="bg-[#F5F7FB] text-[#0F172A] antialiased selection:bg-[#DBEAFE] selection:text-[#0F172A]"
+      >
         <WorkspaceProvider>
           <OMSProvider>{children}</OMSProvider>
         </WorkspaceProvider>

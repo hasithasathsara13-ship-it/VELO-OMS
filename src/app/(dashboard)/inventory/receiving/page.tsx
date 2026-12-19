@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Plus, PackageCheck, Building2, MapPin } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
@@ -13,7 +13,8 @@ export default function InventoryReceivingPage() {
   const [selectedBranchId, setSelectedBranchId] = useState(branches[0]?.id || "br-main");
   const [newOpen, setNewOpen] = useState(false);
 
-  const [supplierId, setSupplierId] = useState(suppliers[0]?.id || "sup-1");
+  const [supplierId, setSupplierId] = useState(suppliers[0]?.id || "");
+  const [customSupplier, setCustomSupplier] = useState("");
   const [grnBranchId, setGrnBranchId] = useState(branches[0]?.id || "br-main");
   const [variantId, setVariantId] = useState(products[0]?.variants[0]?.id || "");
   const [qty, setQty] = useState(25);
@@ -22,6 +23,23 @@ export default function InventoryReceivingPage() {
   const [expiryDate, setExpiryDate] = useState("");
   const [notes, setNotes] = useState("");
 
+  useEffect(() => {
+    if (!variantId && products[0]?.variants[0]?.id) {
+      setVariantId(products[0].variants[0].id);
+      setUnitCost(products[0].variants[0].costPrice || 0);
+    }
+  }, [products, variantId]);
+
+  useEffect(() => {
+    if (!supplierId && suppliers[0]?.id) setSupplierId(suppliers[0].id);
+  }, [suppliers, supplierId]);
+
+  useEffect(() => {
+    if (branches[0]?.id && !branches.some((b) => b.id === grnBranchId)) {
+      setGrnBranchId(branches[0].id);
+    }
+  }, [branches, grnBranchId]);
+
   const visibleGrns = scope === "company" ? grns : grns.filter((g) => g.branchId === selectedBranchId);
 
   const handleCreateGRN = (e: React.FormEvent) => {
@@ -29,13 +47,14 @@ export default function InventoryReceivingPage() {
     const supplier = suppliers.find((s) => s.id === supplierId) || suppliers[0];
     const branch = branches.find((b) => b.id === grnBranchId) || branches[0];
     const prod = products.find((p) => p.variants.some((v) => v.id === variantId)) || products[0];
-    const variant = prod.variants.find((v) => v.id === variantId) || prod.variants[0];
+    const variant = prod?.variants.find((v) => v.id === variantId) || prod?.variants[0];
+    if (!branch || !prod || !variant) return;
 
     addGRN({
       branchId: branch.id,
       branchName: branch.name,
-      supplierId: supplier.id,
-      supplierName: supplier.name,
+      supplierId: supplier?.id || "sup-direct",
+      supplierName: supplier?.name || customSupplier.trim() || "Direct Supplier",
       receivedDate: todaySLISO(),
       totalCost: qty * unitCost,
       status: "Received",
@@ -127,6 +146,13 @@ export default function InventoryReceivingPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F1F5F9]">
+            {visibleGrns.length === 0 && (
+              <tr>
+                <td colSpan={7} className="py-10 text-center text-sm text-[#64748B]">
+                  No Goods Receiving Notes recorded yet. Click &ldquo;New GRN&rdquo; to receive supplier stock and auto-sync On-Hand quantities to Velo.ai.
+                </td>
+              </tr>
+            )}
             {visibleGrns.map((grn) => (
               <tr key={grn.id} className="hover:bg-[#F8FAFC]">
                 <td className="py-3.5 px-3 font-mono font-semibold text-[#0F172A]">{grn.grnNumber}</td>
@@ -154,14 +180,23 @@ export default function InventoryReceivingPage() {
       </div>
 
       {/* Record New GRN Modal */}
-      <Modal open={newOpen} onClose={() => setNewOpen(false)} title="Record Goods Receiving Note (GRN)" subtitle="Automatically increments On-Hand stock & creates a tracked batch lot">
+      <Modal open={newOpen} onClose={() => setNewOpen(false)} title="Record Goods Receiving Note (GRN)" subtitle="Automatically increments On-Hand stock & syncs live to your Velo.ai WhatsApp chatbot">
         <form onSubmit={handleCreateGRN} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="text-xs font-medium text-[#475569]">
               Supplier
-              <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="mt-1">
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </Select>
+              {suppliers.length > 0 ? (
+                <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className="mt-1">
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </Select>
+              ) : (
+                <Input
+                  value={customSupplier}
+                  onChange={(e) => setCustomSupplier(e.target.value)}
+                  className="mt-1"
+                  placeholder="Supplier name (or Direct Supplier)"
+                />
+              )}
             </label>
             <label className="text-xs font-medium text-[#475569]">
               Receiving Branch

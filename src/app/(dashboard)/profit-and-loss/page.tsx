@@ -4,16 +4,17 @@ import React, { useState, useMemo } from "react";
 import { Plus, Download } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
+import { summarizeOrderFinancials } from "@/lib/velo-live/order-status";
 import { Button, Input, Select } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
 import type { Expense, OtherIncome } from "@/types/oms";
 
 const PERIOD_TABS = [
+  "All Time",
   "Daily",
   "Weekly",
   "Monthly",
-  "3 months (Quarterly)",
-  "6 months (Half yearly)",
+  "Quarterly",
   "Yearly",
 ] as const;
 
@@ -29,48 +30,70 @@ export default function ProfitAndLossPage() {
     notify,
   } = useOMS();
 
-  const [period, setPeriod] = useState<(typeof PERIOD_TABS)[number]>("Monthly");
-  const [fromDate, setFromDate] = useState("2026-12-01");
-  const [toDate, setToDate] = useState("2026-12-12");
+  const [period, setPeriod] = useState<(typeof PERIOD_TABS)[number]>("All Time");
+  const [basis, setBasis] = useState<"delivered" | "active">("delivered");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   // Quick-log Income & Expense states
   const [expCat, setExpCat] = useState<Expense["category"]>("Meta / Facebook Ads");
   const [expDesc, setExpDesc] = useState("");
   const [expAmount, setExpAmount] = useState("");
-  const [expBankId, setExpBankId] = useState(bankAccounts[0]?.id || "bank-1");
+  const [expBankId, setExpBankId] = useState(bankAccounts[0]?.id || "");
 
   const [incCat, setIncCat] = useState<OtherIncome["category"]>("Commission");
   const [incDesc, setIncDesc] = useState("");
   const [incAmount, setIncAmount] = useState("");
-  const [incBankId, setIncBankId] = useState(bankAccounts[0]?.id || "bank-1");
+  const [incBankId, setIncBankId] = useState(bankAccounts[0]?.id || "");
 
-  const validOrders = useMemo(
-    () =>
-      orders.filter(
-        (o) =>
-          !o.isDraft &&
-          o.status !== "Canceled" &&
-          o.status !== "Return Received" &&
-          (activeBranchId === "all" || o.branchId === activeBranchId)
-      ),
-    [orders, activeBranchId]
-  );
+  // Scope orders by branch + period/date range
+  const scopedOrders = useMemo(() => {
+    const now = new Date();
+    let minIso = fromDate;
+    if (!minIso && period !== "All Time") {
+      const start = new Date(now);
+      if (period === "Daily") start.setHours(0, 0, 0, 0);
+      else if (period === "Weekly") start.setDate(start.getDate() - 7);
+      else if (period === "Monthly") start.setDate(1);
+      else if (period === "Quarterly") start.setMonth(start.getMonth() - 3);
+      else if (period === "Yearly") start.setFullYear(start.getFullYear() - 1);
+      minIso = start.toISOString().slice(0, 10);
+    }
+
+    return orders.filter((o) => {
+      if (o.isDraft) return false;
+      if (activeBranchId !== "all" && o.branchId !== activeBranchId) return false;
+      const d = o.orderDate.slice(0, 10);
+      if (minIso && d < minIso) return false;
+      if (toDate && d > toDate) return false;
+      return true;
+    });
+  }, [orders, activeBranchId, period, fromDate, toDate]);
+
+  const financials = useMemo(() => summarizeOrderFinancials(scopedOrders), [scopedOrders]);
 
   const summary = useMemo(() => {
-    const orderTotal = validOrders.reduce((s, o) => s + o.total, 0);
-    const productCost = validOrders.reduce((s, o) => s + o.productCost, 0);
-    const deliveryCost = validOrders.reduce((s, o) => s + o.deliveryFee, 0);
-    const grossProfit = orderTotal - productCost - deliveryCost;
+    const realizedRevenue =
+      basis === "delivered" ? financials.deliveredRevenue : financials.activeNetRevenue;
+    const productCost =
+      basis === "delivered" ? financials.deliveredProductCost : financials.activeProductCost;
+    const deliveryCost =
+      basis === "delivered" ? financials.deliveredDeliveryCost : financials.activeDeliveryCost;
+    const returnShippingLoss = financials.returnShippingLoss;
+    const grossProfit = realizedRevenue - productCost - deliveryCost - returnShippingLoss;
     const totalOtherIncome = otherIncome.reduce((s, i) => s + i.amount, 0);
     const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
     const netProfit = grossProfit + totalOtherIncome - totalExpenses;
-    const paymentsReceived = validOrders.reduce((s, o) => s + o.paidAmount, 0);
-    const depositsReceived = validOrders
-      .filter((o) => o.paymentMethod === "Bank Transfer")
+    const paymentsReceived = scopedOrders
+      .filter((o) => o.status !== "Return" && o.status !== "Cancelled")
       .reduce((s, o) => s + o.paidAmount, 0);
 
     return {
-      orderTotal,
+      grossBookings: financials.grossBookings,
+      returnedRevenue: financials.returnedRevenue,
+      cancelledRevenue: financials.cancelledRevenue,
+      returnShippingLoss,
+      orderTotal: realizedRevenue,
       productCost,
       deliveryCost,
       grossProfit,
@@ -78,31 +101,59 @@ export default function ProfitAndLossPage() {
       totalExpenses,
       netProfit,
       paymentsReceived,
-      depositsReceived,
     };
-  }, [validOrders, otherIncome, expenses]);
+  }, [financials, basis, otherIncome, expenses, scopedOrders]);
 
-  // Day-by-day ledger table
+  // Day-by-day ledger strictly deducting Returned & Cancelled orders and Return Shipping Loss
   const dailyRows = useMemo(() => {
     const map = new Map<
       string,
-      { date: string; orderTotal: number; productCost: number; deliveryCost: number; otherIncome: number; expenses: number }
+      {
+        date: string;
+        grossBookings: number;
+        returnsDeducted: number;
+        orderTotal: number;
+        productCost: number;
+        deliveryCost: number;
+        returnShippingLoss: number;
+        otherIncome: number;
+        expenses: number;
+      }
     >();
 
     const touch = (dateStr: string) => {
       const d = dateStr.slice(0, 10);
       if (!map.has(d)) {
-        map.set(d, { date: d, orderTotal: 0, productCost: 0, deliveryCost: 0, otherIncome: 0, expenses: 0 });
+        map.set(d, {
+          date: d,
+          grossBookings: 0,
+          returnsDeducted: 0,
+          orderTotal: 0,
+          productCost: 0,
+          deliveryCost: 0,
+          returnShippingLoss: 0,
+          otherIncome: 0,
+          expenses: 0,
+        });
       }
       return map.get(d)!;
     };
 
-    validOrders.forEach((o) => {
+    scopedOrders.forEach((o) => {
       const row = touch(o.orderDate);
-      row.orderTotal += o.total;
-      row.productCost += o.productCost;
-      row.deliveryCost += o.deliveryFee;
+      row.grossBookings += o.total;
+      if (o.status === "Return") {
+        row.returnsDeducted += o.total;
+        row.returnShippingLoss += o.deliveryFee > 0 ? o.deliveryFee : 350;
+      } else if (o.status === "Cancelled") {
+        row.returnsDeducted += o.total;
+      } else if (basis === "active" || o.status === "Delivered") {
+        row.orderTotal += o.total;
+        row.productCost += o.productCost;
+        row.deliveryCost += o.deliveryFee;
+      }
     });
+
     otherIncome.forEach((i) => {
       touch(i.date).otherIncome += i.amount;
     });
@@ -113,24 +164,24 @@ export default function ProfitAndLossPage() {
     return Array.from(map.values())
       .sort((a, b) => b.date.localeCompare(a.date))
       .map((r) => {
-        const gross = r.orderTotal - r.productCost - r.deliveryCost;
+        const gross = r.orderTotal - r.productCost - r.deliveryCost - r.returnShippingLoss;
         const net = gross + r.otherIncome - r.expenses;
         return { ...r, grossProfit: gross, netProfit: net };
       });
-  }, [validOrders, otherIncome, expenses]);
+  }, [scopedOrders, basis, otherIncome, expenses]);
 
   const handleLogExpense = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = Number(expAmount);
     if (!amt || amt <= 0) return;
-    const bank = bankAccounts.find((b) => b.id === expBankId) || bankAccounts[0];
+    const bank = bankAccounts.find((b) => b.id === expBankId);
     addExpense({
       date: todaySLISO(),
       category: expCat,
       description: expDesc || expCat,
       amount: amt,
-      bankAccountId: bank.id,
-      bankAccountName: bank.bankName,
+      bankAccountId: bank?.id || "cash",
+      bankAccountName: bank?.bankName || "Operating Cash",
       branchId: activeBranchId === "all" ? "br-main" : activeBranchId,
     });
     setExpDesc("");
@@ -141,14 +192,14 @@ export default function ProfitAndLossPage() {
     e.preventDefault();
     const amt = Number(incAmount);
     if (!amt || amt <= 0) return;
-    const bank = bankAccounts.find((b) => b.id === incBankId) || bankAccounts[0];
+    const bank = bankAccounts.find((b) => b.id === incBankId);
     addOtherIncome({
       date: todaySLISO(),
       category: incCat,
       description: incDesc || incCat,
       amount: amt,
-      bankAccountId: bank.id,
-      bankAccountName: bank.bankName,
+      bankAccountId: bank?.id || "cash",
+      bankAccountName: bank?.bankName || "Operating Cash",
     });
     setIncDesc("");
     setIncAmount("");
@@ -160,12 +211,15 @@ export default function ProfitAndLossPage() {
       "Daily P&L",
       dailyRows.map((r) => ({
         Date: formatSLDate(r.date),
-        "Order Total (LKR)": r.orderTotal,
-        "Product Cost (LKR)": r.productCost,
-        "Delivery Cost (LKR)": r.deliveryCost,
+        "Gross Bookings (LKR)": r.grossBookings,
+        "Returns & Cancels Deducted (LKR)": -r.returnsDeducted,
+        "Recognized Revenue (LKR)": r.orderTotal,
+        "Product Cost COGS (LKR)": -r.productCost,
+        "Delivery Cost (LKR)": -r.deliveryCost,
+        "Return Shipping Loss (LKR)": -r.returnShippingLoss,
         "Gross Profit (LKR)": r.grossProfit,
         "Other Income (LKR)": r.otherIncome,
-        "Expenses (LKR)": r.expenses,
+        "Operating Expenses (LKR)": -r.expenses,
         "Net Profit (LKR)": r.netProfit,
       }))
     );
@@ -174,13 +228,17 @@ export default function ProfitAndLossPage() {
 
   return (
     <div className="space-y-5">
-      {/* Period Tabs + Date Pickers + Actions */}
+      {/* Period Tabs + Basis Toggle + Date Pickers */}
       <div className="velo-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 flex-wrap">
           {PERIOD_TABS.map((t) => (
             <button
               key={t}
-              onClick={() => setPeriod(t)}
+              onClick={() => {
+                setPeriod(t);
+                setFromDate("");
+                setToDate("");
+              }}
               className={cn(
                 "px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer",
                 period === t
@@ -191,29 +249,51 @@ export default function ProfitAndLossPage() {
               {t}
             </button>
           ))}
+
+          <div className="h-4 w-px bg-[#E2E8F0] mx-1" />
+
+          <button
+            onClick={() => setBasis("delivered")}
+            className={cn(
+              "px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer",
+              basis === "delivered"
+                ? "bg-[#2563EB] text-white"
+                : "bg-[#EFF6FF] text-[#1D4ED8]"
+            )}
+          >
+            Delivered Only ({financials.deliveredCount})
+          </button>
+          <button
+            onClick={() => setBasis("active")}
+            className={cn(
+              "px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer",
+              basis === "active"
+                ? "bg-[#2563EB] text-white"
+                : "bg-[#EFF6FF] text-[#1D4ED8]"
+            )}
+          >
+            All Active Orders ({financials.activeOrdersCount})
+          </button>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-36 py-1.5 text-xs" />
           <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-36 py-1.5 text-xs" />
-          <Button size="sm" variant="secondary" onClick={() => notify(`Applied ${period} P&L dates`)}>
-            Apply dates
-          </Button>
           <Button size="sm" variant="primary" onClick={handleDownloadPnL}>
             <Download className="w-3.5 h-3.5" /> Excel
           </Button>
         </div>
       </div>
 
-      {/* 7 Summary Metric Cards */}
+      {/* 7 Summary Metric Cards (with Returns & Return Loss explicitly visible) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
         {[
-          { label: "ORDER TOTAL", value: summary.orderTotal, tone: "neutral" },
-          { label: "PRODUCT COST", value: summary.productCost, tone: "red" },
-          { label: "DELIVERY COST", value: summary.deliveryCost, tone: "red" },
-          { label: "GROSS PROFIT", value: summary.grossProfit, tone: "green" },
-          { label: "OTHER INCOME", value: summary.totalOtherIncome, tone: "green" },
-          { label: "EXPENSES", value: summary.totalExpenses, tone: "red" },
+          { label: basis === "delivered" ? "DELIVERED REVENUE" : "ACTIVE REVENUE", value: summary.orderTotal, tone: "neutral" },
+          { label: "RETURNS DEDUCTED", value: -(summary.returnedRevenue + summary.cancelledRevenue), tone: "red" },
+          { label: "PRODUCT COST (COGS)", value: -summary.productCost, tone: "red" },
+          { label: "DELIVERY + RTO LOSS", value: -(summary.deliveryCost + summary.returnShippingLoss), tone: "red" },
+          { label: "GROSS PROFIT", value: summary.grossProfit, tone: summary.grossProfit >= 0 ? "green" : "red" },
+          { label: "EXPENSES", value: -summary.totalExpenses, tone: "red" },
           { label: "NET PROFIT", value: summary.netProfit, tone: summary.netProfit >= 0 ? "green" : "red" },
         ].map((card) => (
           <div key={card.label} className="velo-card p-3.5">
@@ -234,23 +314,28 @@ export default function ProfitAndLossPage() {
 
       {/* Breakdown Ledger + Quick Income & Expense Side Panels */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Detailed Breakdown Ledger (7/12) */}
         <div className="lg:col-span-7 velo-card p-5 space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-[#EEF2F7]">
-            <h2 className="text-base font-semibold text-[#0F172A]">Detailed P&amp;L Breakdown Ledger</h2>
-            <span className="text-xs text-[#64748B]">{period} • Asia/Colombo</span>
+            <h2 className="text-base font-semibold text-[#0F172A]">
+              Real-Time P&amp;L Statement (Returns &amp; Cancellations Deducted)
+            </h2>
+            <span className="text-xs text-[#64748B]">
+              {basis === "delivered" ? "Realized Cash Basis" : "Active Pipeline Basis"} • {financials.returnRatePct.toFixed(1)}% RTO
+            </span>
           </div>
 
           <div className="divide-y divide-[#F1F5F9] text-sm">
             {[
-              { label: "Payments received (COD + Prepaid)", val: summary.paymentsReceived, tone: "muted" },
-              { label: "Bank deposits received", val: summary.depositsReceived, tone: "muted" },
-              { label: "Order total (Confirmed Sales)", val: summary.orderTotal, bold: true },
+              { label: `Gross bookings (${financials.totalOrders} total orders)`, val: summary.grossBookings, tone: "muted" },
+              { label: `Less: Returned orders deducted (${financials.returnedCount} orders)`, val: -summary.returnedRevenue, tone: "red" },
+              { label: `Less: Cancelled orders deducted (${financials.cancelledCount} orders)`, val: -summary.cancelledRevenue, tone: "red" },
+              { label: basis === "delivered" ? `Recognized Delivered Revenue (${financials.deliveredCount} orders)` : `Recognized Active Revenue (${financials.activeOrdersCount} orders)`, val: summary.orderTotal, bold: true },
               { label: "Less: Product cost (COGS)", val: -summary.productCost, tone: "red" },
-              { label: "Less: Delivery & Courier cost", val: -summary.deliveryCost, tone: "red" },
-              { label: "Gross profit", val: summary.grossProfit, bold: true, tone: "green" },
+              { label: "Less: Courier & Delivery fees", val: -summary.deliveryCost, tone: "red" },
+              { label: `Less: Return shipping loss (${financials.returnedCount} returned parcels)`, val: -summary.returnShippingLoss, tone: "red" },
+              { label: "Gross profit", val: summary.grossProfit, bold: true, tone: summary.grossProfit >= 0 ? "green" : "red" },
               { label: "Add: Other income", val: summary.totalOtherIncome, tone: "green" },
-              { label: "Less: Operating expenses", val: -summary.totalExpenses, tone: "red" },
+              { label: "Less: Operating expenses (Ads, Packaging, Salaries, Rent)", val: -summary.totalExpenses, tone: "red" },
               { label: "Net profit", val: summary.netProfit, bold: true, highlight: true, tone: summary.netProfit >= 0 ? "green" : "red" },
             ].map((line) => (
               <div
@@ -279,9 +364,8 @@ export default function ProfitAndLossPage() {
           </div>
         </div>
 
-        {/* Quick Log Side Panels (5/12) */}
+        {/* Quick Log Side Panels */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Quick Add Operating Expense */}
           <form onSubmit={handleLogExpense} className="velo-card p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[#0F172A]">+ Add Operating Expense</h3>
@@ -295,10 +379,11 @@ export default function ProfitAndLossPage() {
                 <option value="Rent">Rent</option>
                 <option value="Utilities">Utilities</option>
                 <option value="Courier Adjustments">Courier Adjustments</option>
-                <option value="Software & Tools">Software & Tools</option>
+                <option value="Software & Tools">Software &amp; Tools</option>
                 <option value="Other">Other</option>
               </Select>
               <Select value={expBankId} onChange={(e) => setExpBankId(e.target.value)}>
+                <option value="">Operating Cash</option>
                 {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bankName}</option>)}
               </Select>
             </div>
@@ -311,7 +396,6 @@ export default function ProfitAndLossPage() {
             </Button>
           </form>
 
-          {/* Quick Add Other Income */}
           <form onSubmit={handleLogIncome} className="velo-card p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[#0F172A]">+ Add Other Income</h3>
@@ -325,6 +409,7 @@ export default function ProfitAndLossPage() {
                 <option value="Other">Other</option>
               </Select>
               <Select value={incBankId} onChange={(e) => setIncBankId(e.target.value)}>
+                <option value="">Operating Cash</option>
                 {bankAccounts.map((b) => <option key={b.id} value={b.id}>{b.bankName}</option>)}
               </Select>
             </div>
@@ -339,18 +424,18 @@ export default function ProfitAndLossPage() {
         </div>
       </div>
 
-      {/* Bottom Daily Totals Table */}
+      {/* Daily Totals Table */}
       <div className="velo-card p-5 overflow-x-auto">
-        <h3 className="text-base font-semibold text-[#0F172A] mb-3">Daily Totals</h3>
-        <table className="w-full text-left text-xs min-w-[820px]">
+        <h3 className="text-base font-semibold text-[#0F172A] mb-3">Daily P&amp;L Breakdown</h3>
+        <table className="w-full text-left text-xs min-w-[900px]">
           <thead>
             <tr className="border-b border-[#EEF2F7] text-[#94A3B8] uppercase">
               <th className="py-2.5 px-3">Date</th>
-              <th className="py-2.5 px-3 text-right">Order Total</th>
+              <th className="py-2.5 px-3 text-right">Gross Bookings</th>
+              <th className="py-2.5 px-3 text-right">Returns Deducted</th>
+              <th className="py-2.5 px-3 text-right">Recognized Rev.</th>
               <th className="py-2.5 px-3 text-right">Product Cost</th>
-              <th className="py-2.5 px-3 text-right">Delivery Cost</th>
-              <th className="py-2.5 px-3 text-right">Gross Profit</th>
-              <th className="py-2.5 px-3 text-right">Other Income</th>
+              <th className="py-2.5 px-3 text-right">Delivery + RTO Loss</th>
               <th className="py-2.5 px-3 text-right">Expenses</th>
               <th className="py-2.5 px-3 text-right">Net Profit</th>
             </tr>
@@ -359,11 +444,15 @@ export default function ProfitAndLossPage() {
             {dailyRows.map((row) => (
               <tr key={row.date} className="hover:bg-[#F8FAFC]">
                 <td className="py-3 px-3 font-semibold text-[#0F172A] tabular-nums">{formatSLDate(row.date)}</td>
-                <td className="py-3 px-3 text-right tabular-nums">{formatLKR(row.orderTotal)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#64748B]">{formatLKR(row.grossBookings)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">
+                  {row.returnsDeducted > 0 ? `-${formatLKR(row.returnsDeducted)}` : "Rs 0.00"}
+                </td>
+                <td className="py-3 px-3 text-right tabular-nums font-medium">{formatLKR(row.orderTotal)}</td>
                 <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.productCost)}</td>
-                <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.deliveryCost)}</td>
-                <td className="py-3 px-3 text-right tabular-nums font-semibold text-[#047857]">{formatLKR(row.grossProfit)}</td>
-                <td className="py-3 px-3 text-right tabular-nums text-[#047857]">{formatLKR(row.otherIncome)}</td>
+                <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">
+                  {formatLKR(row.deliveryCost + row.returnShippingLoss)}
+                </td>
                 <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.expenses)}</td>
                 <td
                   className={cn(
@@ -375,6 +464,13 @@ export default function ProfitAndLossPage() {
                 </td>
               </tr>
             ))}
+            {dailyRows.length === 0 && (
+              <tr>
+                <td colSpan={8} className="py-10 text-center text-[#64748B]">
+                  No P&amp;L entries for the selected range yet.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

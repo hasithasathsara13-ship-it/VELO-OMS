@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, Suspense } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Sparkles,
@@ -15,6 +15,9 @@ import {
   ShieldCheck,
   Loader2,
   Plus,
+  Upload,
+  Trash2,
+  Image as ImageIcon,
 } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, formatLKR, formatSLDateTime } from "@/lib/format";
@@ -46,18 +49,74 @@ function SettingsContent() {
 
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
-  const [veloEmail, setVeloEmail] = useState(velo.email || "ops@homemart.lk");
+  const [veloEmail, setVeloEmail] = useState(velo.email || "");
   const [veloPassword, setVeloPassword] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState("");
   const [syncing, setSyncing] = useState(false);
 
-  // Company profile form
+  // Company profile form (kept in sync when live Velo.ai bootstrap resolves)
   const [compName, setCompName] = useState(organization.name);
   const [compBr, setCompBr] = useState(organization.brNumber);
   const [compPhone, setCompPhone] = useState(organization.phone);
   const [compAddress, setCompAddress] = useState(organization.address);
   const [compFooter, setCompFooter] = useState(organization.receiptFooter);
+  const [logoUploading, setLogoUploading] = useState(false);
+
+  useEffect(() => {
+    setCompName(organization.name);
+    setCompBr(organization.brNumber);
+    setCompPhone(organization.phone);
+    setCompAddress(organization.address);
+    setCompFooter(organization.receiptFooter);
+  }, [organization.name, organization.brNumber, organization.phone, organization.address, organization.receiptFooter]);
+
+  useEffect(() => {
+    if (velo.email) setVeloEmail(velo.email);
+  }, [velo.email]);
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      notify("Please select a PNG, JPG, SVG, or WebP logo image.");
+      return;
+    }
+    setLogoUploading(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = typeof reader.result === "string" ? reader.result : "";
+      if (!src) {
+        setLogoUploading(false);
+        return;
+      }
+      // Normalize via offscreen canvas to crisp PNG so @react-pdf/renderer renders all formats reliably
+      const img = new window.Image();
+      img.onload = () => {
+        const maxDim = 420;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const pngDataUrl = canvas.toDataURL("image/png");
+          updateOrganization({ logoUrl: pngDataUrl });
+        } else {
+          updateOrganization({ logoUrl: src });
+        }
+        setLogoUploading(false);
+      };
+      img.onerror = () => {
+        updateOrganization({ logoUrl: src });
+        setLogoUploading(false);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
 
   // Add Branch / Staff / Courier states
   const [branchOpen, setBranchOpen] = useState(false);
@@ -279,7 +338,7 @@ function SettingsContent() {
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#1E293B] text-[#60A5FA]">HMAC-SHA256</span>
               </div>
               <div className="font-mono text-xs bg-[#131C31] border border-[#24324D] rounded-xl p-3 text-[#E2E8F0] break-all">
-                POST /api/webhooks/velo
+                POST https://oms.veloai.pro/api/webhooks/velo
               </div>
               <p className="text-[11px] text-[#94A3B8]">
                 Configure this endpoint in your Velo.ai Workspace Webhooks so confirmed WhatsApp orders reserve stock immediately.
@@ -315,8 +374,67 @@ function SettingsContent() {
 
       {/* TAB 2: COMPANY PROFILE */}
       {tab === "company" && (
-        <div className="velo-card p-6 max-w-2xl space-y-4">
-          <h2 className="text-base font-semibold text-[#0F172A]">Company Profile &amp; Receipt Branding</h2>
+        <div className="velo-card p-6 max-w-2xl space-y-5">
+          <div>
+            <h2 className="text-base font-semibold text-[#0F172A]">Company Profile &amp; Invoice Branding</h2>
+            <p className="text-xs text-[#64748B] mt-0.5">
+              Your logo and business details appear on Invoices, Sales Orders, Receipts, 4×6 Waybill Slips, and the sidebar.
+            </p>
+          </div>
+
+          {/* Store Logo Upload / Change Block */}
+          <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="h-16 w-16 rounded-2xl bg-white border border-[#CBD5E1] flex items-center justify-center overflow-hidden p-1.5 shrink-0 shadow-2xs">
+                {organization.logoUrl ? (
+                  <img
+                    src={organization.logoUrl}
+                    alt={organization.name}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <ImageIcon className="w-6 h-6 text-[#94A3B8]" />
+                )}
+              </div>
+              <div>
+                <div className="text-sm font-semibold text-[#0F172A]">Store &amp; Invoice Logo</div>
+                <div className="text-xs text-[#64748B] mt-0.5">
+                  {organization.logoUrl
+                    ? "Active on all invoices, receipts, and courier slips."
+                    : "Recommended: square or horizontal PNG/JPG with transparent or white background."}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer">
+                {logoUploading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                <span>{organization.logoUrl ? "Change Logo" : "Add Logo"}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  onChange={handleLogoUpload}
+                  className="hidden"
+                />
+              </label>
+
+              {organization.logoUrl && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  onClick={() => updateOrganization({ logoUrl: undefined })}
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Remove
+                </Button>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="text-xs font-medium text-[#475569]">
               Store / Company Name
