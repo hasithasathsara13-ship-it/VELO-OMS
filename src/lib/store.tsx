@@ -43,6 +43,7 @@ import {
   INITIAL_VELO_INTEGRATION,
 } from "@/lib/mock-data";
 import { normalizeSLPhone, todaySLISO } from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace-context";
 
 interface OMSContextValue {
   organization: Organization;
@@ -115,6 +116,7 @@ interface OMSContextValue {
 const OMSContext = createContext<OMSContextValue | null>(null);
 
 export function OMSProvider({ children }: { children: React.ReactNode }) {
+  const { activeOrganization } = useWorkspace();
   const [organization, setOrganization] = useState<Organization>(INITIAL_ORGANIZATION);
   const [branches, setBranches] = useState<Branch[]>(INITIAL_BRANCHES);
   const [activeBranchId, setActiveBranchId] = useState<string>("br-main");
@@ -137,6 +139,30 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
   const [uoms, setUoms] = useState<string[]>(["pcs", "kg", "g", "ml", "box", "pack"]);
   const [toast, setToast] = useState<string | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
+
+  // Sync active organization metadata whenever the user switches organizations in WorkspaceProvider
+  useEffect(() => {
+    if (!activeOrganization) return;
+    const validPlan: Organization["plan"] =
+      activeOrganization.plan === "Velo OMS Starter" ||
+      activeOrganization.plan === "Velo OMS Max" ||
+      activeOrganization.plan === "Velo OMS Pro"
+        ? activeOrganization.plan
+        : "Velo OMS Pro";
+
+    setOrganization((prev) => ({
+      ...prev,
+      id: activeOrganization.shopId,
+      name: activeOrganization.name,
+      plan: validPlan,
+      city: activeOrganization.city || prev.city,
+      brNumber: activeOrganization.brNumber || prev.brNumber,
+      monthlyOrderLimit: activeOrganization.monthlyOrderLimit ?? prev.monthlyOrderLimit,
+      messagesSentThisMonth: activeOrganization.messagesSentThisMonth ?? prev.messagesSentThisMonth,
+      subscriptionStatus: activeOrganization.subscriptionStatus,
+      subscriptionExpiresAt: activeOrganization.subscriptionExpiresAt,
+    }));
+  }, [activeOrganization]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -344,7 +370,7 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addOrderComment = useCallback(
-    (orderId: string, text: string, author = "Nizam") => {
+    (orderId: string, text: string, author = "Ops Team") => {
       if (!text.trim()) return;
       setOrders((prev) =>
         prev.map((o) =>

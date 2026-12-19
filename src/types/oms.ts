@@ -36,6 +36,8 @@ export interface Organization {
   monthlyOrderLimit: number;
   monthlyMessageLimit: number;
   messagesSentThisMonth: number;
+  subscriptionStatus?: "active" | "expired" | "suspended" | "pending_payment";
+  subscriptionExpiresAt?: string | null;
 }
 
 export interface ProductBatch {

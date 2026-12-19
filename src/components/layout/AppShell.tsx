@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -27,13 +27,15 @@ import {
   MapPin,
   Sparkles,
   RefreshCw,
-  ChevronsUpDown,
-  CheckCircle2,
   AlertCircle,
+  Shield,
+  LogOut,
 } from "lucide-react";
 import { useOMS } from "@/lib/store";
+import { useWorkspace } from "@/lib/workspace-context";
 import { cn, formatSLDate } from "@/lib/format";
 import { VeloBrainCopilot } from "@/components/copilot/VeloBrainCopilot";
+import { OrganizationSwitcher } from "@/components/layout/OrganizationSwitcher";
 
 const PAGE_TITLES: Record<string, { title: string; subtitle?: string }> = {
   "/dashboard": { title: "Dashboard" },
@@ -60,6 +62,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle?: string }> = {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { user, signOut } = useWorkspace();
   const {
     organization,
     branches,
@@ -74,10 +77,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   } = useOMS();
 
   const [collapsed, setCollapsed] = useState(false);
+  const [optimisticPath, setOptimisticPath] = useState<string | null>(null);
   const [inventoryExpanded, setInventoryExpanded] = useState(pathname.startsWith("/inventory"));
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [storeMenuOpen, setStoreMenuOpen] = useState(false);
+
+  // Clear optimistic active path as soon as Next.js router pathname catches up
+  useEffect(() => {
+    setOptimisticPath(null);
+    if (pathname.startsWith("/inventory")) {
+      setInventoryExpanded(true);
+    }
+  }, [pathname]);
+
+  const activePath = optimisticPath ?? pathname;
 
   const nonDraftOrders = orders.filter((o) => !o.isDraft);
   const draftCount = orders.filter((o) => o.isDraft).length;
@@ -86,7 +99,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ).length;
   const newOrderCount = nonDraftOrders.filter((o) => o.status === "New").length;
 
-  const pageMeta = PAGE_TITLES[pathname] || { title: "Velo OMS" };
+  const pageMeta = PAGE_TITLES[activePath] || PAGE_TITLES[pathname] || { title: "Velo OMS" };
 
   const handleQuickSync = async () => {
     setSyncing(true);
@@ -133,20 +146,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/inventory/expiring-lots", label: "Expiring Lots" },
   ];
 
-  const usagePercent = Math.min(100, Math.round((nonDraftOrders.length / organization.monthlyOrderLimit) * 100));
+  const usagePercent = Math.min(100, Math.round((nonDraftOrders.length / Math.max(1, organization.monthlyOrderLimit)) * 100));
+  const displayName = user?.fullName?.trim() || (user?.email ? user.email.split("@")[0] : "");
 
   return (
     <div className="min-h-screen flex bg-[#F5F7FB] text-[#0F172A]">
-      {/* Warm Alabaster Collapsible Sidebar matching the screenshot aesthetic */}
+      {/* Cool Alabaster Collapsible Slide Panel Navigation */}
       <aside
         className={cn(
           "sticky top-0 h-screen flex flex-col border-r border-[#E2E8F0] bg-[#F5F7FB] transition-all duration-200 shrink-0 z-30",
-          collapsed ? "w-[74px]" : "w-[258px]"
+          collapsed ? "w-[74px]" : "w-[264px]"
         )}
       >
         {/* Brand Header with Official Velo.ai Icon */}
-        <div className="px-4 pt-5 pb-3 flex items-center justify-between">
-          <Link href="/dashboard" className="flex items-center gap-2.5 min-w-0">
+        <div className="px-4 pt-4 pb-3 flex items-center justify-between">
+          <Link
+            href="/dashboard"
+            prefetch={true}
+            onClick={() => setOptimisticPath("/dashboard")}
+            className="flex items-center gap-2.5 min-w-0"
+          >
             <div className="h-8 w-8 rounded-xl bg-white border border-[#DBEAFE] flex items-center justify-center shrink-0 shadow-[0_2px_8px_-2px_rgba(37,99,235,0.22)] overflow-hidden p-1">
               <img src="/velo-icon.png" alt="Velo OMS" className="h-full w-full object-contain" />
             </div>
@@ -168,17 +187,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        {/* Friendly Greeting Block (signature detail from uploaded UI) */}
+        {/* Multi-Organization Switcher at the top of the Slide Panel */}
+        <OrganizationSwitcher collapsed={collapsed} />
+
+        {/* Friendly Greeting Block */}
         {!collapsed && (
-          <div className="px-5 pt-2 pb-4">
-            <h2 className="text-[20px] font-semibold leading-snug text-[#0F172A]">
-              Welcome back,<br />Nizam
+          <div className="px-5 pt-1 pb-3">
+            <h2 className="text-[18px] font-semibold leading-snug text-[#0F172A] truncate">
+              {displayName ? `Welcome back, ${displayName}` : "Welcome back"}
             </h2>
-            <p className="text-xs text-[#64748B] mt-1">{organization.name} • ops desk</p>
+            <p className="text-xs text-[#64748B] mt-0.5 truncate">
+              {user?.email || `${organization.name} • ops desk`}
+            </p>
           </div>
         )}
 
-        {/* Navigation Groups */}
+        {/* Navigation Groups (Prefetched + Optimistic Active Highlight) */}
         <nav className="flex-1 overflow-y-auto px-3 space-y-5 pb-4">
           {navGroups.map((group) => (
             <div key={group.label}>
@@ -190,14 +214,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname === item.href;
+                  const active = activePath === item.href;
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
+                      prefetch={true}
+                      onClick={() => setOptimisticPath(item.href)}
                       title={collapsed ? item.label : undefined}
                       className={cn(
-                        "flex items-center justify-between px-3 py-2.5 rounded-full text-[13.5px] font-medium transition-all",
+                        "flex items-center justify-between px-3 py-2.5 rounded-full text-[13.5px] font-medium transition-colors duration-100",
                         active
                           ? "bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)]"
                           : "text-[#334155] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
@@ -236,14 +262,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         setInventoryExpanded((e) => !e);
                       }}
                       className={cn(
-                        "w-full flex items-center justify-between px-3 py-2.5 rounded-full text-[13.5px] font-medium transition-all cursor-pointer",
-                        pathname.startsWith("/inventory")
+                        "w-full flex items-center justify-between px-3 py-2.5 rounded-full text-[13.5px] font-medium transition-colors duration-100 cursor-pointer",
+                        activePath.startsWith("/inventory")
                           ? "bg-[#2563EB] text-white shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)]"
                           : "text-[#334155] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
                       )}
                     >
                       <span className="flex items-center gap-3">
-                        <Boxes className={cn("w-4 h-4 shrink-0", pathname.startsWith("/inventory") ? "text-white" : "text-[#64748B]")} />
+                        <Boxes className={cn("w-4 h-4 shrink-0", activePath.startsWith("/inventory") ? "text-white" : "text-[#64748B]")} />
                         {!collapsed && <span>Inventory</span>}
                       </span>
                       {!collapsed &&
@@ -256,13 +282,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {!collapsed && inventoryExpanded && (
                       <div className="ml-6 mt-1 pl-3 border-l border-[#CBD5E1] space-y-0.5">
                         {inventorySubItems.map((sub) => {
-                          const subActive = pathname === sub.href;
+                          const subActive = activePath === sub.href;
                           return (
                             <Link
                               key={sub.href}
                               href={sub.href}
+                              prefetch={true}
+                              onClick={() => setOptimisticPath(sub.href)}
                               className={cn(
-                                "block px-3 py-1.5 rounded-full text-xs font-medium transition-colors",
+                                "block px-3 py-1.5 rounded-full text-xs font-medium transition-colors duration-100",
                                 subActive
                                   ? "bg-[#EFF6FF] text-[#1D4ED8] font-semibold"
                                   : "text-[#64748B] hover:text-[#0F172A] hover:bg-[#E2E8F0]/50"
@@ -281,13 +309,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        {/* Compact Summary Card (matching the "This season" bottom-left white card in screenshot) */}
-        {!collapsed && (
-          <div className="px-3 pb-3 space-y-2.5">
+        {/* Bottom Usage Card + Settings + Super Admin + Sign Out */}
+        {!collapsed ? (
+          <div className="px-3 pb-3 space-y-2 border-t border-[#E2E8F0]/70 pt-2.5">
             <div className="bg-white rounded-[18px] border border-[#E2E8F0] p-3.5 shadow-2xs">
               <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                 <span>This month</span>
-                <span>{organization.plan}</span>
+                <span className="truncate max-w-[120px]">{organization.plan}</span>
               </div>
               <div className="flex items-baseline gap-1.5 mt-1">
                 <span className="text-xl font-bold text-[#0F172A] tabular-nums">{organization.messagesSentThisMonth}</span>
@@ -306,56 +334,84 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            {/* Settings link */}
+            <div className="space-y-0.5">
+              <Link
+                href="/settings"
+                prefetch={true}
+                onClick={() => setOptimisticPath("/settings")}
+                className={cn(
+                  "flex items-center gap-3 px-3 py-2 rounded-full text-[13.5px] font-medium transition-colors duration-100",
+                  activePath === "/settings"
+                    ? "bg-[#0F172A] text-white"
+                    : "text-[#334155] hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                )}
+              >
+                <Settings className="w-4 h-4" />
+                <span>Settings</span>
+              </Link>
+
+              {user?.isSuperAdmin && (
+                <Link
+                  href="/velo-admin"
+                  prefetch={true}
+                  onClick={() => setOptimisticPath("/velo-admin")}
+                  className={cn(
+                    "flex items-center gap-3 px-3 py-2 rounded-full text-[13.5px] font-semibold transition-colors duration-100",
+                    activePath === "/velo-admin"
+                      ? "bg-[#0F172A] text-white"
+                      : "bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                  )}
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>Velo OMS Admin Panel</span>
+                </Link>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="w-full flex items-center gap-3 px-3 py-2 rounded-full text-[13px] font-medium text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="px-2.5 pb-3 pt-2 border-t border-[#E2E8F0]/70 space-y-1 flex flex-col items-center">
             <Link
               href="/settings"
+              prefetch={true}
+              onClick={() => setOptimisticPath("/settings")}
+              title="Settings"
               className={cn(
-                "flex items-center gap-3 px-3 py-2 rounded-full text-[13.5px] font-medium transition-colors",
-                pathname === "/settings"
+                "p-2.5 rounded-full transition-colors",
+                activePath === "/settings"
                   ? "bg-[#0F172A] text-white"
-                  : "text-[#334155] hover:bg-[#E2E8F0]/60 hover:text-[#0F172A]"
+                  : "text-[#64748B] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
               )}
             >
               <Settings className="w-4 h-4" />
-              <span>Settings</span>
             </Link>
-
-            {/* Bottom Store Switcher Card */}
-            <div className="relative">
-              <button
-                onClick={() => setStoreMenuOpen((o) => !o)}
-                className="w-full bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] rounded-[16px] p-2.5 flex items-center justify-between transition-colors cursor-pointer"
+            {user?.isSuperAdmin && (
+              <Link
+                href="/velo-admin"
+                prefetch={true}
+                onClick={() => setOptimisticPath("/velo-admin")}
+                title="Velo Super Admin"
+                className="p-2.5 rounded-full text-[#2563EB] hover:bg-[#EFF6FF] transition-colors"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="h-8 w-8 rounded-full bg-[#EFF6FF] text-[#1D4ED8] font-bold text-xs flex items-center justify-center shrink-0">
-                    HM
-                  </div>
-                  <div className="text-left min-w-0">
-                    <div className="text-xs font-semibold text-[#0F172A] truncate">{organization.name}</div>
-                    <div className="text-[11px] text-[#64748B] truncate">Colombo • Sri Lanka</div>
-                  </div>
-                </div>
-                <ChevronsUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-              </button>
-              {storeMenuOpen && (
-                <div className="absolute bottom-full left-0 right-0 mb-2 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-2 space-y-1 z-50">
-                  <div className="px-2.5 py-1 text-[10px] font-semibold text-[#94A3B8] uppercase">Switch Store</div>
-                  <button
-                    onClick={() => setStoreMenuOpen(false)}
-                    className="w-full text-left px-2.5 py-2 rounded-xl bg-[#EFF6FF] text-xs font-semibold text-[#0F172A] flex items-center justify-between cursor-pointer"
-                  >
-                    <span>Home Mart LK</span>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                  </button>
-                  <button
-                    onClick={() => setStoreMenuOpen(false)}
-                    className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#F8FAFC] text-xs text-[#64748B] cursor-pointer"
-                  >
-                    Serendib Botanics Store
-                  </button>
-                </div>
-              )}
-            </div>
+                <Shield className="w-4 h-4" />
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              title="Sign Out"
+              className="p-2.5 rounded-full text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         )}
       </aside>
@@ -369,7 +425,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <h1 className="text-[24px] font-semibold tracking-tight text-[#0F172A] truncate">
                 {pageMeta.title}
               </h1>
-              {pathname === "/dashboard" && (
+              {activePath === "/dashboard" && (
                 <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]">
                   Asia/Colombo (SLST)
                 </span>
@@ -382,9 +438,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
+            {user?.isSuperAdmin && (
+              <Link
+                href="/velo-admin"
+                prefetch={true}
+                onClick={() => setOptimisticPath("/velo-admin")}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] hover:bg-[#DBEAFE] transition-colors"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Admin Panel</span>
+              </Link>
+            )}
+
             {/* Live Velo.ai Connection Pill */}
             <Link
               href="/settings?tab=velo"
+              prefetch={true}
+              onClick={() => setOptimisticPath("/settings")}
               className={cn(
                 "flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-medium border transition-colors",
                 velo.connected

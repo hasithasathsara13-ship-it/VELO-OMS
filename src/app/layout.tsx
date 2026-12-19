@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import { WorkspaceProvider } from "@/lib/workspace-context";
 import { OMSProvider } from "@/lib/store";
 
 const inter = Inter({
@@ -28,7 +29,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${inter.variable} ${jakarta.variable}`}>
       <body className="font-[family-name:var(--font-inter)] bg-[#F5F7FB] text-[#0F172A] antialiased selection:bg-[#DBEAFE] selection:text-[#0F172A]">
-        <OMSProvider>{children}</OMSProvider>
+        <WorkspaceProvider>
+          <OMSProvider>{children}</OMSProvider>
+        </WorkspaceProvider>
       </body>
     </html>
   );
