@@ -78,13 +78,29 @@ export function formatSLDateTime(dateInput: string | Date): string {
  * Return current date string YYYY-MM-DD in Asia/Colombo
  */
 export function todaySLISO(): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Colombo",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  return parts;
+}
+
+/**
+ * Convert any ISO timestamp or YYYY-MM-DD string to YYYY-MM-DD in Asia/Colombo (SLST)
+ */
+export function toSLDateISO(dateInput: string | Date): string {
+  if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    return dateInput.trim();
+  }
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return todaySLISO();
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Colombo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
 }
 
 /**

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Eye, Download, FileSpreadsheet, Info } from "lucide-react";
 import { useOMS } from "@/lib/store";
-import { formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
+import { formatLKR, formatSLDate, todaySLISO, toSLDateISO } from "@/lib/format";
 import { Input, Modal } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
 import { summarizeOrderFinancials } from "@/lib/velo-live/order-status";
@@ -67,13 +67,23 @@ const REPORT_GROUPS: { category: string; items: ReportDef[] }[] = [
 ];
 
 export default function ReportsPage() {
-  const { orders, products, customers, suppliers, grns, expenses, customerReturns, notify } = useOMS();
-  const [fromDate, setFromDate] = useState("2026-12-01");
-  const [toDate, setToDate] = useState("2026-12-12");
+  const { orders, products, customers, suppliers, grns, expenses, otherIncome, customerReturns, notify } = useOMS();
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [preview, setPreview] = useState<{ title: string; rows: ReportRow[] } | null>(null);
 
-  const validSales = orders.filter((o) => !o.isDraft && o.status !== "Cancelled" && o.status !== "Return");
-  const returnedOrdersList = orders.filter((o) => !o.isDraft && o.status === "Return");
+  const inRange = (dateStr: string) => {
+    const d = toSLDateISO(dateStr);
+    if (fromDate && d < fromDate) return false;
+    if (toDate && d > toDate) return false;
+    return true;
+  };
+
+  const scopedOrders = orders.filter((o) => !o.isDraft && inRange(o.orderDate));
+  const scopedExpenses = expenses.filter((e) => inRange(e.date));
+  const scopedOtherIncome = otherIncome.filter((i) => inRange(i.date));
+  const validSales = scopedOrders.filter((o) => o.status !== "Cancelled" && o.status !== "Return");
+  const returnedOrdersList = scopedOrders.filter((o) => o.status === "Return");
 
   const buildReportRows = (id: string): ReportRow[] => {
     switch (id) {
@@ -114,7 +124,7 @@ export default function ReportsPage() {
           Status: o.status,
         }));
       case "expenses":
-        return expenses.map((e) => ({
+        return scopedExpenses.map((e) => ({
           Date: formatSLDate(e.date),
           Category: e.category,
           Description: e.description,
@@ -122,20 +132,24 @@ export default function ReportsPage() {
           "Amount (LKR)": e.amount,
         }));
       case "pnl": {
-        const fin = summarizeOrderFinancials(orders);
-        const exp = expenses.reduce((s, e) => s + e.amount, 0);
+        const fin = summarizeOrderFinancials(scopedOrders);
+        const exp = scopedExpenses.reduce((s, e) => s + e.amount, 0);
+        const inc = scopedOtherIncome.reduce((s, i) => s + i.amount, 0);
         const gross = fin.deliveredRevenue - fin.deliveredProductCost - fin.deliveredDeliveryCost - fin.returnShippingLoss;
         return [
-          { Metric: "Gross Bookings (All Orders)", "Amount (LKR)": fin.grossBookings },
-          { Metric: `Returns Deducted (${fin.returnedCount})`, "Amount (LKR)": -fin.returnedRevenue },
-          { Metric: `Cancelled Deducted (${fin.cancelledCount})`, "Amount (LKR)": -fin.cancelledRevenue },
+          { Metric: `Gross Bookings (All ${fin.totalOrders} Orders)`, "Amount (LKR)": fin.grossBookings },
+          { Metric: `Less: Returns Deducted (${fin.returnedCount})`, "Amount (LKR)": -fin.returnedRevenue },
+          { Metric: `Less: Cancelled Deducted (${fin.cancelledCount})`, "Amount (LKR)": -fin.cancelledRevenue },
+          { Metric: `Active Net Bookings (${fin.activeOrdersCount})`, "Amount (LKR)": fin.activeNetRevenue },
+          { Metric: `Less: In-Pipeline / Not Delivered (${fin.inPipelineCount})`, "Amount (LKR)": -fin.inPipelineRevenue },
           { Metric: `Delivered Revenue (${fin.deliveredCount})`, "Amount (LKR)": fin.deliveredRevenue },
-          { Metric: "Product Cost (COGS)", "Amount (LKR)": -fin.deliveredProductCost },
-          { Metric: "Delivery Cost", "Amount (LKR)": -fin.deliveredDeliveryCost },
-          { Metric: "Return Shipping Loss", "Amount (LKR)": -fin.returnShippingLoss },
+          { Metric: "Less: Product Cost (COGS)", "Amount (LKR)": -fin.deliveredProductCost },
+          { Metric: "Less: Delivery Cost", "Amount (LKR)": -fin.deliveredDeliveryCost },
+          { Metric: `Less: Return Shipping Loss (${fin.returnedCount})`, "Amount (LKR)": -fin.returnShippingLoss },
           { Metric: "Gross Profit", "Amount (LKR)": gross },
-          { Metric: "Operating Expenses", "Amount (LKR)": -exp },
-          { Metric: "Net Profit", "Amount (LKR)": gross - exp },
+          { Metric: "Add: Other Income", "Amount (LKR)": inc },
+          { Metric: "Less: Operating Expenses", "Amount (LKR)": -exp },
+          { Metric: "Net Profit", "Amount (LKR)": gross + inc - exp },
         ];
       }
       case "customers":
@@ -306,7 +320,7 @@ export default function ReportsPage() {
         open={Boolean(preview)}
         onClose={() => setPreview(null)}
         title={preview?.title || ""}
-        subtitle={`Preview (${preview?.rows.length || 0} rows) • ${formatSLDate(fromDate)} to ${formatSLDate(toDate)}`}
+        subtitle={`Preview (${preview?.rows.length || 0} rows) • ${fromDate || toDate ? `${fromDate ? formatSLDate(fromDate) : "Start"} to ${toDate ? formatSLDate(toDate) : "Today"}` : "All Time (SLST)"}`}
         maxWidth="max-w-4xl"
       >
         {preview && preview.rows.length > 0 ? (

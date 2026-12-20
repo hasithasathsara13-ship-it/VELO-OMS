@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { Plus, Download } from "lucide-react";
 import { useOMS } from "@/lib/store";
-import { cn, formatLKR, formatSLDate, todaySLISO } from "@/lib/format";
+import { cn, formatLKR, formatSLDate, todaySLISO, toSLDateISO } from "@/lib/format";
 import { summarizeOrderFinancials } from "@/lib/velo-live/order-status";
 import { Button, Input, Select } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
@@ -46,29 +46,62 @@ export default function ProfitAndLossPage() {
   const [incAmount, setIncAmount] = useState("");
   const [incBankId, setIncBankId] = useState(bankAccounts[0]?.id || "");
 
-  // Scope orders by branch + period/date range
-  const scopedOrders = useMemo(() => {
-    const now = new Date();
-    let minIso = fromDate;
-    if (!minIso && period !== "All Time") {
-      const start = new Date(now);
-      if (period === "Daily") start.setHours(0, 0, 0, 0);
-      else if (period === "Weekly") start.setDate(start.getDate() - 7);
-      else if (period === "Monthly") start.setDate(1);
-      else if (period === "Quarterly") start.setMonth(start.getMonth() - 3);
-      else if (period === "Yearly") start.setFullYear(start.getFullYear() - 1);
-      minIso = start.toISOString().slice(0, 10);
+  // Compute active SLST date window once so Orders, Expenses, and Other Income all share the exact same filter
+  const { minIso, maxIso } = useMemo(() => {
+    const today = todaySLISO();
+    let startIso = fromDate;
+    if (!startIso && period !== "All Time") {
+      const [y, m, d] = today.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      if (period === "Daily") {
+        startIso = today;
+      } else if (period === "Weekly") {
+        dt.setUTCDate(dt.getUTCDate() - 6);
+        startIso = dt.toISOString().slice(0, 10);
+      } else if (period === "Monthly") {
+        startIso = `${y}-${String(m).padStart(2, "0")}-01`;
+      } else if (period === "Quarterly") {
+        dt.setUTCMonth(dt.getUTCMonth() - 3);
+        startIso = dt.toISOString().slice(0, 10);
+      } else if (period === "Yearly") {
+        dt.setUTCFullYear(dt.getUTCFullYear() - 1);
+        startIso = dt.toISOString().slice(0, 10);
+      }
     }
+    return { minIso: startIso, maxIso: toDate };
+  }, [period, fromDate, toDate]);
 
+  // Scope orders by branch + SLST period/date range
+  const scopedOrders = useMemo(() => {
     return orders.filter((o) => {
       if (o.isDraft) return false;
       if (activeBranchId !== "all" && o.branchId !== activeBranchId) return false;
-      const d = o.orderDate.slice(0, 10);
+      const d = toSLDateISO(o.orderDate);
       if (minIso && d < minIso) return false;
-      if (toDate && d > toDate) return false;
+      if (maxIso && d > maxIso) return false;
       return true;
     });
-  }, [orders, activeBranchId, period, fromDate, toDate]);
+  }, [orders, activeBranchId, minIso, maxIso]);
+
+  // Scope expenses & other income to the EXACT same SLST period/date range (+ branch for expenses)
+  const scopedExpenses = useMemo(() => {
+    return expenses.filter((e) => {
+      if (activeBranchId !== "all" && e.branchId !== activeBranchId) return false;
+      const d = toSLDateISO(e.date);
+      if (minIso && d < minIso) return false;
+      if (maxIso && d > maxIso) return false;
+      return true;
+    });
+  }, [expenses, activeBranchId, minIso, maxIso]);
+
+  const scopedOtherIncome = useMemo(() => {
+    return otherIncome.filter((i) => {
+      const d = toSLDateISO(i.date);
+      if (minIso && d < minIso) return false;
+      if (maxIso && d > maxIso) return false;
+      return true;
+    });
+  }, [otherIncome, minIso, maxIso]);
 
   const financials = useMemo(() => summarizeOrderFinancials(scopedOrders), [scopedOrders]);
 
@@ -81,8 +114,8 @@ export default function ProfitAndLossPage() {
       basis === "delivered" ? financials.deliveredDeliveryCost : financials.activeDeliveryCost;
     const returnShippingLoss = financials.returnShippingLoss;
     const grossProfit = realizedRevenue - productCost - deliveryCost - returnShippingLoss;
-    const totalOtherIncome = otherIncome.reduce((s, i) => s + i.amount, 0);
-    const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
+    const totalOtherIncome = scopedOtherIncome.reduce((s, i) => s + i.amount, 0);
+    const totalExpenses = scopedExpenses.reduce((s, e) => s + e.amount, 0);
     const netProfit = grossProfit + totalOtherIncome - totalExpenses;
     const paymentsReceived = scopedOrders
       .filter((o) => o.status !== "Return" && o.status !== "Cancelled")
@@ -92,6 +125,8 @@ export default function ProfitAndLossPage() {
       grossBookings: financials.grossBookings,
       returnedRevenue: financials.returnedRevenue,
       cancelledRevenue: financials.cancelledRevenue,
+      activeNetRevenue: financials.activeNetRevenue,
+      inPipelineRevenue: financials.inPipelineRevenue,
       returnShippingLoss,
       orderTotal: realizedRevenue,
       productCost,
@@ -102,9 +137,9 @@ export default function ProfitAndLossPage() {
       netProfit,
       paymentsReceived,
     };
-  }, [financials, basis, otherIncome, expenses, scopedOrders]);
+  }, [financials, basis, scopedOtherIncome, scopedExpenses, scopedOrders]);
 
-  // Day-by-day ledger strictly deducting Returned & Cancelled orders and Return Shipping Loss
+  // Day-by-day ledger strictly deducting Returned & Cancelled orders and Return Shipping Loss (SLST dates)
   const dailyRows = useMemo(() => {
     const map = new Map<
       string,
@@ -112,6 +147,7 @@ export default function ProfitAndLossPage() {
         date: string;
         grossBookings: number;
         returnsDeducted: number;
+        inPipeline: number;
         orderTotal: number;
         productCost: number;
         deliveryCost: number;
@@ -122,12 +158,13 @@ export default function ProfitAndLossPage() {
     >();
 
     const touch = (dateStr: string) => {
-      const d = dateStr.slice(0, 10);
+      const d = toSLDateISO(dateStr);
       if (!map.has(d)) {
         map.set(d, {
           date: d,
           grossBookings: 0,
           returnsDeducted: 0,
+          inPipeline: 0,
           orderTotal: 0,
           productCost: 0,
           deliveryCost: 0,
@@ -147,17 +184,24 @@ export default function ProfitAndLossPage() {
         row.returnShippingLoss += o.deliveryFee > 0 ? o.deliveryFee : 350;
       } else if (o.status === "Cancelled") {
         row.returnsDeducted += o.total;
-      } else if (basis === "active" || o.status === "Delivered") {
+      } else if (o.status === "Delivered") {
         row.orderTotal += o.total;
         row.productCost += o.productCost;
         row.deliveryCost += o.deliveryFee;
+      } else {
+        row.inPipeline += o.total;
+        if (basis === "active") {
+          row.orderTotal += o.total;
+          row.productCost += o.productCost;
+          row.deliveryCost += o.deliveryFee;
+        }
       }
     });
 
-    otherIncome.forEach((i) => {
+    scopedOtherIncome.forEach((i) => {
       touch(i.date).otherIncome += i.amount;
     });
-    expenses.forEach((e) => {
+    scopedExpenses.forEach((e) => {
       touch(e.date).expenses += e.amount;
     });
 
@@ -168,7 +212,7 @@ export default function ProfitAndLossPage() {
         const net = gross + r.otherIncome - r.expenses;
         return { ...r, grossProfit: gross, netProfit: net };
       });
-  }, [scopedOrders, basis, otherIncome, expenses]);
+  }, [scopedOrders, basis, scopedOtherIncome, scopedExpenses]);
 
   const handleLogExpense = (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,6 +257,7 @@ export default function ProfitAndLossPage() {
         Date: formatSLDate(r.date),
         "Gross Bookings (LKR)": r.grossBookings,
         "Returns & Cancels Deducted (LKR)": -r.returnsDeducted,
+        "In-Pipeline / Not Delivered (LKR)": basis === "delivered" ? -r.inPipeline : 0,
         "Recognized Revenue (LKR)": r.orderTotal,
         "Product Cost COGS (LKR)": -r.productCost,
         "Delivery Cost (LKR)": -r.deliveryCost,
@@ -326,12 +371,20 @@ export default function ProfitAndLossPage() {
 
           <div className="divide-y divide-[#F1F5F9] text-sm">
             {[
-              { label: `Gross bookings (${financials.totalOrders} total orders)`, val: summary.grossBookings, tone: "muted" },
+              { label: `Gross bookings (All ${financials.totalOrders} orders incl. returns & cancels)`, val: summary.grossBookings, tone: "muted" },
               { label: `Less: Returned orders deducted (${financials.returnedCount} orders)`, val: -summary.returnedRevenue, tone: "red" },
               { label: `Less: Cancelled orders deducted (${financials.cancelledCount} orders)`, val: -summary.cancelledRevenue, tone: "red" },
-              { label: basis === "delivered" ? `Recognized Delivered Revenue (${financials.deliveredCount} orders)` : `Recognized Active Revenue (${financials.activeOrdersCount} orders)`, val: summary.orderTotal, bold: true },
+              ...(basis === "delivered"
+                ? [
+                    { label: `Active net bookings (${financials.activeOrdersCount} non-returned/non-cancelled)`, val: summary.activeNetRevenue, bold: true },
+                    { label: `Less: In-pipeline / not yet delivered (${financials.inPipelineCount} orders)`, val: -summary.inPipelineRevenue, tone: "muted" },
+                    { label: `Recognized Delivered Revenue (${financials.deliveredCount} delivered orders)`, val: summary.orderTotal, bold: true },
+                  ]
+                : [
+                    { label: `Recognized Active Revenue (${financials.activeOrdersCount} active orders)`, val: summary.orderTotal, bold: true },
+                  ]),
               { label: "Less: Product cost (COGS)", val: -summary.productCost, tone: "red" },
-              { label: "Less: Courier & Delivery fees", val: -summary.deliveryCost, tone: "red" },
+              { label: "Less: Courier & Delivery fees (recognized orders)", val: -summary.deliveryCost, tone: "red" },
               { label: `Less: Return shipping loss (${financials.returnedCount} returned parcels)`, val: -summary.returnShippingLoss, tone: "red" },
               { label: "Gross profit", val: summary.grossProfit, bold: true, tone: summary.grossProfit >= 0 ? "green" : "red" },
               { label: "Add: Other income", val: summary.totalOtherIncome, tone: "green" },
@@ -432,7 +485,8 @@ export default function ProfitAndLossPage() {
             <tr className="border-b border-[#EEF2F7] text-[#94A3B8] uppercase">
               <th className="py-2.5 px-3">Date</th>
               <th className="py-2.5 px-3 text-right">Gross Bookings</th>
-              <th className="py-2.5 px-3 text-right">Returns Deducted</th>
+              <th className="py-2.5 px-3 text-right">Returns &amp; Cancels</th>
+              {basis === "delivered" && <th className="py-2.5 px-3 text-right">In-Pipeline</th>}
               <th className="py-2.5 px-3 text-right">Recognized Rev.</th>
               <th className="py-2.5 px-3 text-right">Product Cost</th>
               <th className="py-2.5 px-3 text-right">Delivery + RTO Loss</th>
@@ -448,6 +502,11 @@ export default function ProfitAndLossPage() {
                 <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">
                   {row.returnsDeducted > 0 ? `-${formatLKR(row.returnsDeducted)}` : "Rs 0.00"}
                 </td>
+                {basis === "delivered" && (
+                  <td className="py-3 px-3 text-right tabular-nums text-[#64748B]">
+                    {row.inPipeline > 0 ? `-${formatLKR(row.inPipeline)}` : "Rs 0.00"}
+                  </td>
+                )}
                 <td className="py-3 px-3 text-right tabular-nums font-medium">{formatLKR(row.orderTotal)}</td>
                 <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">{formatLKR(row.productCost)}</td>
                 <td className="py-3 px-3 text-right tabular-nums text-[#DC2626]">
@@ -466,7 +525,7 @@ export default function ProfitAndLossPage() {
             ))}
             {dailyRows.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-10 text-center text-[#64748B]">
+                <td colSpan={basis === "delivered" ? 9 : 8} className="py-10 text-center text-[#64748B]">
                   No P&amp;L entries for the selected range yet.
                 </td>
               </tr>

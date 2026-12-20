@@ -437,24 +437,32 @@ export default function DashboardPage() {
             </div>
             <div className="space-y-2 text-xs">
               <div className="flex justify-between">
-                <span className="text-[#64748B]">Gross Bookings</span>
+                <span className="text-[#64748B]">Gross Bookings ({financials.totalOrders} total)</span>
                 <span className="font-semibold tabular-nums">{formatLKR(financials.grossBookings)}</span>
               </div>
               <div className="flex justify-between text-[#DC2626]">
-                <span>Returns Deducted ({financials.returnedCount})</span>
+                <span>Less: Returns ({financials.returnedCount})</span>
                 <span className="font-semibold tabular-nums">-{formatLKR(financials.returnedRevenue)}</span>
               </div>
               <div className="flex justify-between text-[#DC2626]">
-                <span>Cancelled Deducted ({financials.cancelledCount})</span>
+                <span>Less: Cancelled ({financials.cancelledCount})</span>
                 <span className="font-semibold tabular-nums">-{formatLKR(financials.cancelledRevenue)}</span>
               </div>
-              <div className="flex justify-between text-[#DC2626]">
-                <span>Return Courier Loss</span>
-                <span className="font-semibold tabular-nums">-{formatLKR(financials.returnShippingLoss)}</span>
+              <div className="flex justify-between pt-1.5 border-t border-[#EEF2F7] font-semibold text-[#0F172A]">
+                <span>Active Net Bookings ({financials.activeOrdersCount})</span>
+                <span className="tabular-nums">{formatLKR(financials.activeNetRevenue)}</span>
+              </div>
+              <div className="flex justify-between text-[#64748B]">
+                <span>Less: In-Pipeline ({financials.inPipelineCount} in transit)</span>
+                <span className="font-medium tabular-nums">-{formatLKR(financials.inPipelineRevenue)}</span>
               </div>
               <div className="flex justify-between pt-2 border-t border-[#EEF2F7] text-sm font-bold text-[#047857]">
-                <span>Delivered Revenue</span>
+                <span>Delivered Revenue ({financials.deliveredCount})</span>
                 <span className="tabular-nums">{formatLKR(financials.deliveredRevenue)}</span>
+              </div>
+              <div className="flex justify-between pt-1.5 border-t border-dashed border-[#E2E8F0] text-[#DC2626]">
+                <span>RTO Courier Loss (Expense)</span>
+                <span className="font-semibold tabular-nums">-{formatLKR(financials.returnShippingLoss)}</span>
               </div>
             </div>
             <div className="p-3 rounded-2xl bg-[#F8FAFC] border border-[#EEF2F7] text-[11px] text-[#64748B] flex items-center gap-2">
