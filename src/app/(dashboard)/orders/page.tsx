@@ -24,6 +24,7 @@ import { cn, formatLKR, formatSLDate, normalizeSLPhone, todaySLISO } from "@/lib
 import {
   ALL_VELO_ORDER_STATUSES,
   getCourierTrackingUrl,
+  resolveOrderCourierCost,
 } from "@/lib/velo-live/order-status";
 import { Button, Input, Modal, PaymentPill, Select, StatusPill } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
@@ -80,10 +81,21 @@ function OrdersContent() {
   const [newCustomItem, setNewCustomItem] = useState("");
   const [newCustomPrice, setNewCustomPrice] = useState(2500);
   const [newQty, setNewQty] = useState(1);
-  const [newCourier, setNewCourier] = useState("Koombiyo");
-  const [newDeliveryFee, setNewDeliveryFee] = useState(350);
+  const [newCourier, setNewCourier] = useState(couriers[0]?.name || "Unassigned");
+  const [newDeliveryFee, setNewDeliveryFee] = useState(
+    couriers[0] ? (couriers[0].flatRate ?? couriers[0].colomboRate) : 350
+  );
   const [newPaymentMethod, setNewPaymentMethod] = useState<"COD" | "Bank Transfer" | "Card" | "Cash">("COD");
   const [newPriority, setNewPriority] = useState(false);
+
+  const availableCourierNames = useMemo(() => {
+    const names = new Set<string>();
+    couriers.forEach((c) => names.add(c.name));
+    orders.forEach((o) => {
+      if (o.courierPartner && o.courierPartner !== "Unassigned") names.add(o.courierPartner);
+    });
+    return Array.from(names);
+  }, [couriers, orders]);
 
   const nonDraftOrders = useMemo(
     () => orders.filter((o) => !o.isDraft && (activeBranchId === "all" || o.branchId === activeBranchId)),
@@ -424,8 +436,8 @@ function OrdersContent() {
               Courier Partner
               <Select value={courierFilter} onChange={(e) => setCourierFilter(e.target.value)} className="mt-1 bg-white">
                 <option value="ALL">All Couriers</option>
-                {couriers.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                {availableCourierNames.map((name) => (
+                  <option key={name} value={name}>{name}</option>
                 ))}
               </Select>
             </label>
@@ -727,9 +739,31 @@ function OrdersContent() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="text-xs font-medium text-[#475569]">
               Courier Partner
-              <Select value={newCourier} onChange={(e) => setNewCourier(e.target.value)} className="mt-1">
-                {couriers.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+              <Select
+                value={newCourier}
+                onChange={(e) => {
+                  const chosen = e.target.value;
+                  setNewCourier(chosen);
+                  const resolved = resolveOrderCourierCost(
+                    {
+                      courierPartner: chosen,
+                      city: newCity,
+                      deliveryAddress: newAddress,
+                      deliveryFee: newDeliveryFee,
+                      total: newCustomPrice * newQty,
+                      paymentMethod: newPaymentMethod,
+                    },
+                    couriers
+                  );
+                  if (resolved.matchedCourierName) {
+                    setNewDeliveryFee(resolved.deliveryCharge);
+                  }
+                }}
+                className="mt-1"
+              >
+                <option value="Unassigned">Unassigned</option>
+                {availableCourierNames.map((name) => (
+                  <option key={name} value={name}>{name}</option>
                 ))}
               </Select>
             </label>
@@ -823,8 +857,9 @@ function OrdersContent() {
             <label className="block text-xs font-medium text-[#475569]">
               Courier Partner
               <Select defaultValue={editOrder.courierPartner} id="edit-courier" className="mt-1">
-                {couriers.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                <option value="Unassigned">Unassigned</option>
+                {availableCourierNames.map((name) => (
+                  <option key={name} value={name}>{name}</option>
                 ))}
               </Select>
             </label>

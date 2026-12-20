@@ -64,6 +64,7 @@ export function VeloBrainCopilot() {
     orders,
     products,
     customers,
+    couriers,
     expenses,
     otherIncome,
     addOrder,
@@ -173,7 +174,7 @@ export function VeloBrainCopilot() {
         body: JSON.stringify({
           message: query,
           lang: voiceLang,
-          snapshot: { orders, products, customers, expenses, otherIncome },
+          snapshot: { orders, products, customers, couriers, expenses, otherIncome },
         }),
       });
       const data = await res.json();

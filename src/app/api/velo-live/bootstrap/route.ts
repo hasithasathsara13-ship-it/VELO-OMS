@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { normalizeSLPhone } from "@/lib/format";
 import {
+  buildCourierPartnerFromProvider,
   formatCourierDisplayName,
   formatVeloOrderNumber,
   mapVeloRawStatusToOms,
+  normalizeCourierKey,
   parseVeloProductSummary,
 } from "@/lib/velo-live/order-status";
 import {
@@ -11,7 +13,110 @@ import {
   getAuthenticatedVeloClient,
   VELO_AI_LIVE_COOKIE,
 } from "@/lib/velo-live/session";
-import type { Category, Customer, Order, OrderItem, Organization, Product, ProductVariant } from "@/types/oms";
+import type {
+  Category,
+  CourierPartner,
+  Customer,
+  Order,
+  OrderItem,
+  Organization,
+  Product,
+  ProductVariant,
+} from "@/types/oms";
+
+/**
+ * Extracts ONLY the couriers actually connected on this Velo.ai business
+ * (mirrors `parseCourierExtendedSettings` in Velo.ai `lib/courierProviders.ts`).
+ * Returns an empty array if the business has not connected any courier yet.
+ */
+function extractConnectedCouriersFromBusiness(
+  bizRow: Record<string, unknown> | null
+): CourierPartner[] {
+  if (!bizRow) return [];
+  const byKey = new Map<string, CourierPartner>();
+
+  const isNoApi = (key: string) => key === "slpost" || key === "manual";
+  let parsedTmpl: Record<string, unknown> | null = null;
+  const rawTmpl = bizRow.delivery_message_template;
+  if (typeof rawTmpl === "string" && rawTmpl.trim().startsWith("{")) {
+    try {
+      const p = JSON.parse(rawTmpl);
+      if (p && typeof p === "object") parsedTmpl = p as Record<string, unknown>;
+    } catch {
+      parsedTmpl = null;
+    }
+  }
+
+  // 1. Multi-courier array inside delivery_message_template JSON
+  if (parsedTmpl && Array.isArray(parsedTmpl.connected_couriers)) {
+    for (const rawEntry of parsedTmpl.connected_couriers) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const rawId = String(entry.id ?? entry.courier_provider ?? "").trim();
+      const key = normalizeCourierKey(rawId);
+      if (!key) continue;
+      const apiKey = String(entry.courier_api_key ?? entry.api_key ?? "").trim();
+      const active =
+        typeof entry.active === "boolean"
+          ? entry.active && (isNoApi(key) || Boolean(apiKey))
+          : isNoApi(key) || Boolean(apiKey);
+      if (!active) continue;
+      const customLabel = typeof entry.label === "string" ? entry.label.trim() : undefined;
+      byKey.set(
+        key,
+        buildCourierPartnerFromProvider(key, {
+          customLabel,
+          connectedFromVelo: true,
+          isDefault: Boolean(entry.is_default),
+        })
+      );
+    }
+  } else {
+    // 2. Legacy single top-level courier columns
+    const topProv = String(bizRow.courier_provider ?? "").trim();
+    const topKey = normalizeCourierKey(topProv);
+    const topApiKey = String(bizRow.courier_api_key ?? "").trim();
+    const topActive =
+      bizRow.courier_active !== undefined
+        ? Boolean(bizRow.courier_active) && (Boolean(topApiKey) || isNoApi(topKey))
+        : Boolean(topApiKey);
+
+    if (topKey && topActive) {
+      byKey.set(
+        topKey,
+        buildCourierPartnerFromProvider(topKey, {
+          connectedFromVelo: true,
+          isDefault: true,
+        })
+      );
+    }
+
+    // 3. Optional secondary manual / SL Post courier toggle
+    if (parsedTmpl && parsedTmpl.secondary_courier_enabled === true) {
+      const secLabel =
+        typeof parsedTmpl.secondary_courier_label === "string" && parsedTmpl.secondary_courier_label.trim()
+          ? parsedTmpl.secondary_courier_label.trim()
+          : "Manual Courier";
+      const secKey = /sl\s*post/i.test(secLabel) ? "slpost" : "manual";
+      if (!byKey.has(secKey)) {
+        byKey.set(
+          secKey,
+          buildCourierPartnerFromProvider(secKey, {
+            customLabel: secLabel,
+            connectedFromVelo: true,
+            isDefault: byKey.size === 0,
+          })
+        );
+      }
+    }
+  }
+
+  const list = Array.from(byKey.values());
+  if (list.length > 0 && !list.some((c) => c.isDefault)) {
+    list[0].isDefault = true;
+  }
+  return list;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -522,6 +627,8 @@ export async function GET() {
       messagesSentThisMonth: msgCount,
     };
 
+    const connectedCouriers = extractConnectedCouriersFromBusiness(bizRow);
+
     const res = NextResponse.json({
       connected: true,
       source: "velo_ai_live",
@@ -529,7 +636,8 @@ export async function GET() {
       email: session.email,
       businessName,
       defaultCourier,
-      courierActive: Boolean(bizRow?.courier_active || bizRow?.courier_api_key),
+      courierActive: connectedCouriers.length > 0 || Boolean(bizRow?.courier_active || bizRow?.courier_api_key),
+      connectedCouriers,
       organization,
       products,
       categories,

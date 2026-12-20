@@ -1,4 +1,4 @@
-import type { Order, OrderStatus } from "@/types/oms";
+import type { CourierPartner, Order, OrderStatus } from "@/types/oms";
 
 export const ALL_VELO_ORDER_STATUSES: OrderStatus[] = [
   "Pending",
@@ -168,13 +168,318 @@ export interface LiveFinancialSummary {
   deliveredDeliveryCost: number;
   returnShippingLoss: number; // Courier fee lost on returned parcels
   returnRatePct: number;
+  rateCardMatchedOrders: number; // Orders priced dynamically via Courier Rate Cards
+}
+
+export interface SriLankanCourierPreset {
+  providerKey: string;
+  name: string;
+  pricingMode: "flat" | "zone";
+  flatRate: number;
+  colomboRate: number;
+  suburbsRate: number;
+  outstationRate: number;
+  returnFee: number;
+  codFeePercent: number;
+  trackingUrlTemplate: string;
+  rateNote: string;
+}
+
+/**
+ * Standard Sri Lankan COD e-commerce courier rate presets (editable per business in Settings -> Courier Rate Cards).
+ */
+export const SRI_LANKAN_COURIER_PRESETS: ReadonlyArray<SriLankanCourierPreset> = [
+  {
+    providerKey: "royal_express",
+    name: "Royal Express",
+    pricingMode: "flat",
+    flatRate: 425,
+    colomboRate: 425,
+    suburbsRate: 425,
+    outstationRate: 425,
+    returnFee: 425,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://royalexpress.lk/tracking?waybill={tracking}",
+    rateNote: "Rs 425.00 islandwide flat COD rate (editable)",
+  },
+  {
+    providerKey: "island_express",
+    name: "IslandXpress",
+    pricingMode: "flat",
+    flatRate: 350,
+    colomboRate: 350,
+    suburbsRate: 350,
+    outstationRate: 350,
+    returnFee: 350,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://www.islandxpress.lk/tracking.html?trackingNo={tracking}",
+    rateNote: "Rs 350.00 islandwide flat COD rate (editable)",
+  },
+  {
+    providerKey: "koombiyo",
+    name: "Koombiyo",
+    pricingMode: "zone",
+    flatRate: 350,
+    colomboRate: 280,
+    suburbsRate: 330,
+    outstationRate: 390,
+    returnFee: 350,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://koombiyodelivery.lk/track?id={tracking}",
+    rateNote: "Zone-based: Colombo Rs 280 / Suburbs Rs 330 / Outstation Rs 390",
+  },
+  {
+    providerKey: "citypak",
+    name: "Citypak",
+    pricingMode: "flat",
+    flatRate: 380,
+    colomboRate: 350,
+    suburbsRate: 380,
+    outstationRate: 420,
+    returnFee: 380,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://citypak.lk/track?waybill={tracking}",
+    rateNote: "Rs 380.00 flat standard COD rate (editable)",
+  },
+  {
+    providerKey: "domex",
+    name: "Domex",
+    pricingMode: "zone",
+    flatRate: 400,
+    colomboRate: 320,
+    suburbsRate: 370,
+    outstationRate: 430,
+    returnFee: 380,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://domex.lk/Track.php?waybill={tracking}",
+    rateNote: "Zone-based: Colombo Rs 320 / Suburbs Rs 370 / Outstation Rs 430",
+  },
+  {
+    providerKey: "prompt_xpress",
+    name: "Prompt Xpress",
+    pricingMode: "zone",
+    flatRate: 400,
+    colomboRate: 320,
+    suburbsRate: 370,
+    outstationRate: 430,
+    returnFee: 380,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://www.promptxpress.lk/track/{tracking}",
+    rateNote: "Zone-based: Colombo Rs 320 / Suburbs Rs 370 / Outstation Rs 430",
+  },
+  {
+    providerKey: "transexpress",
+    name: "Trans Express",
+    pricingMode: "zone",
+    flatRate: 380,
+    colomboRate: 300,
+    suburbsRate: 350,
+    outstationRate: 410,
+    returnFee: 360,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://transexpress.lk/track?waybill={tracking}",
+    rateNote: "Zone-based: Colombo Rs 300 / Suburbs Rs 350 / Outstation Rs 410",
+  },
+  {
+    providerKey: "pronto",
+    name: "Pronto Lanka",
+    pricingMode: "zone",
+    flatRate: 400,
+    colomboRate: 320,
+    suburbsRate: 370,
+    outstationRate: 440,
+    returnFee: 380,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://prontolanka.lk/track?waybill={tracking}",
+    rateNote: "Zone-based: Colombo Rs 320 / Suburbs Rs 370 / Outstation Rs 440",
+  },
+  {
+    providerKey: "fardar",
+    name: "Fardar Express",
+    pricingMode: "flat",
+    flatRate: 380,
+    colomboRate: 350,
+    suburbsRate: 380,
+    outstationRate: 420,
+    returnFee: 380,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://fardarexpress.lk/track?waybill={tracking}",
+    rateNote: "Rs 380.00 flat COD rate (editable)",
+  },
+  {
+    providerKey: "certis",
+    name: "Certis Lanka",
+    pricingMode: "zone",
+    flatRate: 420,
+    colomboRate: 350,
+    suburbsRate: 400,
+    outstationRate: 460,
+    returnFee: 400,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://certislanka.com/track?waybill={tracking}",
+    rateNote: "Zone-based: Colombo Rs 350 / Suburbs Rs 400 / Outstation Rs 460",
+  },
+  {
+    providerKey: "callcourier",
+    name: "Call Courier",
+    pricingMode: "flat",
+    flatRate: 380,
+    colomboRate: 350,
+    suburbsRate: 380,
+    outstationRate: 420,
+    returnFee: 380,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://callcourier.lk/track?waybill={tracking}",
+    rateNote: "Rs 380.00 flat COD rate (editable)",
+  },
+  {
+    providerKey: "slpost",
+    name: "SL Post COD",
+    pricingMode: "flat",
+    flatRate: 300,
+    colomboRate: 300,
+    suburbsRate: 300,
+    outstationRate: 300,
+    returnFee: 250,
+    codFeePercent: 0,
+    trackingUrlTemplate: "https://slpost.gov.lk/track?barcode={tracking}",
+    rateNote: "Rs 300.00 islandwide SL Post COD estimate (editable)",
+  },
+];
+
+export function buildCourierPartnerFromProvider(
+  providerRaw: string,
+  options?: { customLabel?: string; connectedFromVelo?: boolean; isDefault?: boolean }
+): CourierPartner {
+  const key = normalizeCourierKey(providerRaw);
+  const preset = SRI_LANKAN_COURIER_PRESETS.find((p) => p.providerKey === key);
+  if (preset) {
+    return {
+      id: `c-${preset.providerKey}`,
+      providerKey: preset.providerKey,
+      name: options?.customLabel?.trim() || preset.name,
+      pricingMode: preset.pricingMode,
+      flatRate: preset.flatRate,
+      colomboRate: preset.colomboRate,
+      suburbsRate: preset.suburbsRate,
+      outstationRate: preset.outstationRate,
+      returnFee: preset.returnFee,
+      codFeePercent: preset.codFeePercent,
+      trackingUrlTemplate: preset.trackingUrlTemplate,
+      active: true,
+      connectedFromVelo: Boolean(options?.connectedFromVelo),
+      isDefault: Boolean(options?.isDefault),
+    };
+  }
+  const cleanName = options?.customLabel?.trim() || formatCourierDisplayName(providerRaw);
+  return {
+    id: `c-${key || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    providerKey: key || undefined,
+    name: cleanName,
+    pricingMode: "flat",
+    flatRate: 350,
+    colomboRate: 350,
+    suburbsRate: 350,
+    outstationRate: 350,
+    returnFee: 350,
+    codFeePercent: 0,
+    trackingUrlTemplate: "",
+    active: true,
+    connectedFromVelo: Boolean(options?.connectedFromVelo),
+    isDefault: Boolean(options?.isDefault),
+  };
+}
+
+const COLOMBO_SUBURBS_REGEX =
+  /\b(dehiwala|mount lavinia|mt\.?\s*lavinia|maharagama|nugegoda|kotte|sri jayewardenepura|rajagiriya|battaramulla|malabe|kaduwela|homagama|moratuwa|ratmalana|piliyandala|boralesgamuwa|kesbewa|wattala|kelaniya|kiribathgoda|kadawatha|ragama|ja-?ela|kandana|peliyagoda|kolonnawa|wellampitiya|angoda|mulleriyawa|nawala|kohuwala|pannipitiya|kottawa|athurugiriya|thalawathugoda|hokandara)\b/i;
+
+export function classifySriLankaZone(city?: string | null, address?: string | null): "colombo" | "suburbs" | "outstation" {
+  const combined = `${city || ""} ${address || ""}`.trim();
+  if (!combined) return "outstation";
+  if (COLOMBO_SUBURBS_REGEX.test(combined)) return "suburbs";
+  if (/\bcolombo(?:\s*0?[1-9]|\s*1[0-5])?\b/i.test(combined)) return "colombo";
+  return "outstation";
+}
+
+/**
+ * Resolves the actual courier delivery cost and RTO return charge for an order
+ * using the business's live Courier Rate Cards (flat islandwide OR zone-based).
+ * Falls back to the order's recorded `deliveryFee` if no matching rate card exists.
+ */
+export function resolveOrderCourierCost(
+  order: Pick<Order, "courierPartner" | "city" | "deliveryAddress" | "deliveryFee" | "total" | "paymentMethod">,
+  couriers?: ReadonlyArray<CourierPartner>
+): { deliveryCharge: number; returnCharge: number; matchedCourierName: string | null } {
+  const fallbackDelivery = Number.isFinite(order.deliveryFee) && order.deliveryFee > 0 ? order.deliveryFee : 0;
+  const fallbackReturn = fallbackDelivery > 0 ? fallbackDelivery : 350;
+
+  if (!couriers || couriers.length === 0) {
+    return { deliveryCharge: fallbackDelivery, returnCharge: fallbackReturn, matchedCourierName: null };
+  }
+
+  const orderKey = normalizeCourierKey(order.courierPartner);
+  let matched: CourierPartner | undefined;
+
+  if (orderKey && orderKey !== "unassigned") {
+    matched = couriers.find(
+      (c) =>
+        c.active !== false &&
+        (normalizeCourierKey(c.providerKey || "") === orderKey || normalizeCourierKey(c.name) === orderKey)
+    );
+  }
+
+  if (!matched) {
+    return { deliveryCharge: fallbackDelivery, returnCharge: fallbackReturn, matchedCourierName: null };
+  }
+
+  const isFlat =
+    matched.pricingMode === "flat" ||
+    (matched.pricingMode !== "zone" &&
+      matched.colomboRate === matched.outstationRate &&
+      matched.colomboRate === matched.suburbsRate);
+
+  let baseRate = 0;
+  if (isFlat) {
+    baseRate = Number.isFinite(matched.flatRate) && (matched.flatRate ?? 0) > 0
+      ? Number(matched.flatRate)
+      : matched.colomboRate;
+  } else {
+    const zone = classifySriLankaZone(order.city, order.deliveryAddress);
+    baseRate =
+      zone === "colombo"
+        ? matched.colomboRate
+        : zone === "suburbs"
+          ? matched.suburbsRate
+          : matched.outstationRate;
+  }
+
+  const codFee =
+    order.paymentMethod === "COD" && matched.codFeePercent > 0
+      ? Math.round(((Number.isFinite(order.total) ? order.total : 0) * matched.codFeePercent) / 100)
+      : 0;
+
+  const deliveryCharge = Math.max(0, baseRate + codFee);
+  const returnCharge =
+    matched.returnFee !== undefined && Number.isFinite(matched.returnFee) && matched.returnFee >= 0
+      ? Number(matched.returnFee)
+      : Math.max(0, baseRate);
+
+  return {
+    deliveryCharge,
+    returnCharge,
+    matchedCourierName: matched.name,
+  };
 }
 
 /**
  * Single-source-of-truth P&L calculator matching Velo.ai `summarizeOrderFinancials`,
- * strictly deducting Returned & Cancelled orders and factoring Return shipping losses.
+ * strictly deducting Returned & Cancelled orders and dynamically pricing delivery &
+ * RTO shipping loss from the business's live Courier Rate Cards.
  */
-export function summarizeOrderFinancials(orders: ReadonlyArray<Order>): LiveFinancialSummary {
+export function summarizeOrderFinancials(
+  orders: ReadonlyArray<Order>,
+  couriers?: ReadonlyArray<CourierPartner>
+): LiveFinancialSummary {
   let deliveredCount = 0;
   let inPipelineCount = 0;
   let returnedCount = 0;
@@ -192,18 +497,20 @@ export function summarizeOrderFinancials(orders: ReadonlyArray<Order>): LiveFina
   let activeDeliveryCost = 0;
   let deliveredDeliveryCost = 0;
   let returnShippingLoss = 0;
+  let rateCardMatchedOrders = 0;
 
   for (const o of orders) {
     if (o.isDraft) continue;
     const total = Number.isFinite(o.total) ? o.total : 0;
     const cogs = Number.isFinite(o.productCost) ? o.productCost : 0;
-    const delivery = Number.isFinite(o.deliveryFee) ? o.deliveryFee : 0;
+    const resolved = resolveOrderCourierCost(o, couriers);
+    if (resolved.matchedCourierName) rateCardMatchedOrders += 1;
 
     if (o.status === "Return") {
       returnedCount += 1;
       returnedRevenue += total;
-      // Returned parcels still cost the merchant the courier shipping charge
-      returnShippingLoss += delivery > 0 ? delivery : 350;
+      // Returned parcels still cost the merchant the courier shipping / RTO fee
+      returnShippingLoss += resolved.returnCharge;
     } else if (o.status === "Cancelled") {
       cancelledCount += 1;
       cancelledRevenue += total;
@@ -211,14 +518,14 @@ export function summarizeOrderFinancials(orders: ReadonlyArray<Order>): LiveFina
       deliveredCount += 1;
       deliveredRevenue += total;
       deliveredProductCost += cogs;
-      deliveredDeliveryCost += delivery;
+      deliveredDeliveryCost += resolved.deliveryCharge;
       activeProductCost += cogs;
-      activeDeliveryCost += delivery;
+      activeDeliveryCost += resolved.deliveryCharge;
     } else {
       inPipelineCount += 1;
       inPipelineRevenue += total;
       activeProductCost += cogs;
-      activeDeliveryCost += delivery;
+      activeDeliveryCost += resolved.deliveryCharge;
       if (o.status === "Re-Route") reRouteCount += 1;
       if (o.status === "Rescheduled") rescheduledCount += 1;
     }
@@ -251,6 +558,7 @@ export function summarizeOrderFinancials(orders: ReadonlyArray<Order>): LiveFina
     deliveredDeliveryCost,
     returnShippingLoss,
     returnRatePct,
+    rateCardMatchedOrders,
   };
 }
 
@@ -321,6 +629,7 @@ export function normalizeCourierKey(raw?: string | null): string {
   if (c.includes("trans")) return "transexpress";
   if (c.includes("fardar")) return "fardar";
   if (c.includes("certis")) return "certis";
+  if (c.includes("callcourier") || c.includes("call_courier")) return "callcourier";
   if (c.includes("slpost") || c.includes("sl_post")) return "slpost";
   return c;
 }

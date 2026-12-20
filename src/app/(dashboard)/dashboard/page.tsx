@@ -49,6 +49,7 @@ export default function DashboardPage() {
     orders,
     products,
     customers,
+    couriers,
     organization,
     activeBranchId,
     loadingLiveData,
@@ -63,7 +64,7 @@ export default function DashboardPage() {
   const scopedOrders = orders.filter(
     (o) => !o.isDraft && (activeBranchId === "all" || o.branchId === activeBranchId)
   );
-  const financials = summarizeOrderFinancials(scopedOrders);
+  const financials = summarizeOrderFinancials(scopedOrders, couriers);
 
   const totalVariants = products.reduce((sum, p) => sum + p.variants.length, 0);
   const lowStockCount = products

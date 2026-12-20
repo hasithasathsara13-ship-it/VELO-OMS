@@ -306,13 +306,19 @@ export interface VeloIntegrationState {
 
 export interface CourierPartner {
   id: string;
+  providerKey?: string;
   name: string;
+  pricingMode?: "flat" | "zone";
+  flatRate?: number;
   colomboRate: number;
   suburbsRate: number;
   outstationRate: number;
+  returnFee?: number;
   codFeePercent: number;
   trackingUrlTemplate: string;
   active: boolean;
+  connectedFromVelo?: boolean;
+  isDefault?: boolean;
 }
 
 export interface StaffMember {

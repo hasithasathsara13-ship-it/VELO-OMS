@@ -117,6 +117,8 @@ interface OMSContextValue {
   updateOrganization: (patch: Partial<Organization>) => void;
   addBranch: (branch: Omit<Branch, "id">) => void;
   addCourier: (courier: Omit<CourierPartner, "id">) => void;
+  updateCourier: (courier: CourierPartner) => void;
+  deleteCourier: (courierId: string) => void;
   addStaff: (member: Omit<StaffMember, "id">) => void;
   connectVelo: (payload: { email: string; veloUserId: string; workspaceId: string; workspaceName: string }) => void;
   disconnectVelo: () => void;
@@ -201,6 +203,43 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         if (Array.isArray(data.categories)) setCategories(data.categories);
         if (Array.isArray(data.orders)) setOrders(data.orders);
         if (Array.isArray(data.customers)) setCustomers(data.customers);
+
+        // Hydrate Courier Rate Cards strictly from connected Velo.ai couriers + any user-edited/custom saved cards
+        if (Array.isArray(data.connectedCouriers)) {
+          const liveCouriers = data.connectedCouriers as CourierPartner[];
+          let savedCouriers: CourierPartner[] | null = null;
+          let deletedIds: string[] = [];
+          try {
+            const rawSaved = window.localStorage.getItem(`velo_oms_ledger:${shopId}`);
+            if (rawSaved) {
+              const parsed = JSON.parse(rawSaved);
+              if (Array.isArray(parsed.couriers)) savedCouriers = parsed.couriers;
+              if (Array.isArray(parsed.deletedCourierKeys)) deletedIds = parsed.deletedCourierKeys;
+            }
+          } catch {
+            savedCouriers = null;
+          }
+
+          setCouriers(() => {
+            const base = savedCouriers ?? [];
+            const merged = [...base];
+            for (const lc of liveCouriers) {
+              const lcKey = (lc.providerKey || lc.name).toLowerCase().replace(/[\s_-]+/g, "");
+              if (deletedIds.includes(lcKey)) continue;
+              const existingIdx = merged.findIndex(
+                (m) =>
+                  (m.providerKey || m.name).toLowerCase().replace(/[\s_-]+/g, "") === lcKey
+              );
+              if (existingIdx === -1) {
+                merged.push(lc);
+              } else {
+                // Keep merchant's edited rates, just refresh connectedFromVelo flag
+                merged[existingIdx] = { ...merged[existingIdx], connectedFromVelo: true };
+              }
+            }
+            return merged;
+          });
+        }
 
         setVelo((prev) => ({
           ...prev,
@@ -309,6 +348,7 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(parsed.calendarEvents)) setCalendarEvents(parsed.calendarEvents);
       if (Array.isArray(parsed.staff)) setStaff(parsed.staff);
       if (Array.isArray(parsed.branches) && parsed.branches.length > 0) setBranches(parsed.branches);
+      if (Array.isArray(parsed.couriers)) setCouriers(parsed.couriers);
     } catch {
       // ignore corrupted storage
     }
@@ -318,6 +358,18 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof window === "undefined" || !organization.id || organization.id === "org-unlinked") return;
     try {
+      let existingDeletedKeys: string[] = [];
+      try {
+        const prevRaw = window.localStorage.getItem(`velo_oms_ledger:${organization.id}`);
+        if (prevRaw) {
+          const prevParsed = JSON.parse(prevRaw);
+          if (Array.isArray(prevParsed.deletedCourierKeys)) {
+            existingDeletedKeys = prevParsed.deletedCourierKeys;
+          }
+        }
+      } catch {
+        existingDeletedKeys = [];
+      }
       window.localStorage.setItem(
         `velo_oms_ledger:${organization.id}`,
         JSON.stringify({
@@ -331,6 +383,8 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
           calendarEvents,
           staff,
           branches,
+          couriers,
+          deletedCourierKeys: existingDeletedKeys,
         })
       );
     } catch {
@@ -348,6 +402,7 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
     calendarEvents,
     staff,
     branches,
+    couriers,
   ]);
 
   // Global Cmd+K / Ctrl+K shortcut for Velo Brain Copilot
@@ -1225,10 +1280,57 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
 
   const addCourier = useCallback(
     (courier: Omit<CourierPartner, "id">) => {
+      const key = (courier.providerKey || courier.name).toLowerCase().replace(/[\s_-]+/g, "");
+      // Un-delete if re-adding a previously removed connected courier
+      if (typeof window !== "undefined" && organization.id && organization.id !== "org-unlinked") {
+        try {
+          const raw = window.localStorage.getItem(`velo_oms_ledger:${organization.id}`);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.deletedCourierKeys)) {
+              parsed.deletedCourierKeys = parsed.deletedCourierKeys.filter((k: string) => k !== key);
+              window.localStorage.setItem(`velo_oms_ledger:${organization.id}`, JSON.stringify(parsed));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
       setCouriers((prev) => [...prev, { ...courier, id: `cr-${Date.now()}` }]);
-      notify(`Courier '${courier.name}' added`);
+      notify(`Courier rate card '${courier.name}' added — P&L updated`);
+    },
+    [organization.id, notify]
+  );
+
+  const updateCourier = useCallback(
+    (updated: CourierPartner) => {
+      setCouriers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      notify(`Updated '${updated.name}' rate card — P&L recalculated`);
     },
     [notify]
+  );
+
+  const deleteCourier = useCallback(
+    (courierId: string) => {
+      const target = couriers.find((c) => c.id === courierId);
+      if (target && typeof window !== "undefined" && organization.id && organization.id !== "org-unlinked") {
+        const key = (target.providerKey || target.name).toLowerCase().replace(/[\s_-]+/g, "");
+        try {
+          const raw = window.localStorage.getItem(`velo_oms_ledger:${organization.id}`);
+          const parsed = raw ? JSON.parse(raw) : {};
+          const existing: string[] = Array.isArray(parsed.deletedCourierKeys) ? parsed.deletedCourierKeys : [];
+          if (!existing.includes(key)) {
+            parsed.deletedCourierKeys = [...existing, key];
+            window.localStorage.setItem(`velo_oms_ledger:${organization.id}`, JSON.stringify(parsed));
+          }
+        } catch {
+          // ignore
+        }
+      }
+      setCouriers((prev) => prev.filter((c) => c.id !== courierId));
+      notify(`Removed courier rate card${target ? ` '${target.name}'` : ""}`);
+    },
+    [couriers, organization.id, notify]
   );
 
   const addStaff = useCallback(
@@ -1350,6 +1452,8 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         updateOrganization,
         addBranch,
         addCourier,
+        updateCourier,
+        deleteCourier,
         addStaff,
         connectVelo,
         disconnectVelo,

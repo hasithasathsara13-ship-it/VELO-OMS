@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI, Type, type FunctionDeclaration } from "@google/genai";
 import { ageInDays, formatLKR, normalizeSLPhone } from "@/lib/format";
 import { isInDeliveryStatus, summarizeOrderFinancials } from "@/lib/velo-live/order-status";
-import type { Customer, Expense, Order, OtherIncome, Product } from "@/types/oms";
+import type { CourierPartner, Customer, Expense, Order, OtherIncome, Product } from "@/types/oms";
 
 interface CopilotSnapshot {
   orders: Order[];
   products: Product[];
   customers: Customer[];
+  couriers?: CourierPartner[];
   expenses: Expense[];
   otherIncome: OtherIncome[];
 }
@@ -112,7 +113,7 @@ function executeTool(name: string, args: Record<string, unknown>, data: CopilotS
   const activeOrders = data.orders.filter((o) => !o.isDraft && o.status !== "Cancelled" && o.status !== "Return");
 
   if (name === "get_profit_and_loss") {
-    const fin = summarizeOrderFinancials(data.orders);
+    const fin = summarizeOrderFinancials(data.orders, data.couriers);
     const grossProfit = fin.deliveredRevenue - fin.deliveredProductCost - fin.deliveredDeliveryCost - fin.returnShippingLoss;
     const otherInc = data.otherIncome.reduce((s, i) => s + i.amount, 0);
     const totalExp = data.expenses.reduce((s, e) => s + e.amount, 0);

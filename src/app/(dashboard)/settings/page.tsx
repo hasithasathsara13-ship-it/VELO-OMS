@@ -15,14 +15,19 @@ import {
   ShieldCheck,
   Loader2,
   Plus,
+  Pencil,
   Upload,
   Trash2,
   Image as ImageIcon,
 } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, formatLKR, formatSLDateTime } from "@/lib/format";
+import {
+  normalizeCourierKey,
+  SRI_LANKAN_COURIER_PRESETS,
+} from "@/lib/velo-live/order-status";
 import { Button, Input, Modal, Select } from "@/components/ui/primitives";
-import type { StaffMember } from "@/types/oms";
+import type { CourierPartner, StaffMember } from "@/types/oms";
 
 type SettingsTab = "velo" | "company" | "branches" | "staff" | "couriers";
 
@@ -40,6 +45,8 @@ function SettingsContent() {
     addBranch,
     addStaff,
     addCourier,
+    updateCourier,
+    deleteCourier,
     connectVelo,
     disconnectVelo,
     toggleVeloStream,
@@ -131,9 +138,111 @@ function SettingsContent() {
   const [sRole, setSRole] = useState<StaffMember["role"]>("Sales Handler");
 
   const [courierOpen, setCourierOpen] = useState(false);
+  const [editingCourierId, setEditingCourierId] = useState<string | null>(null);
+  const [cPreset, setCPreset] = useState<string>("royal_express");
   const [cName, setCName] = useState("");
+  const [cProviderKey, setCProviderKey] = useState<string | undefined>(undefined);
+  const [cPricingMode, setCPricingMode] = useState<"flat" | "zone">("flat");
+  const [cFlatRate, setCFlatRate] = useState(425);
   const [cColombo, setCColombo] = useState(300);
+  const [cSuburbs, setCSuburbs] = useState(350);
   const [cOutstation, setCOutstation] = useState(420);
+  const [cReturnFee, setCReturnFee] = useState(425);
+  const [cCodFeePct, setCCodFeePct] = useState(0);
+  const [cTrackingUrl, setCTrackingUrl] = useState("");
+  const [cConnectedFromVelo, setCConnectedFromVelo] = useState(false);
+  const [cIsDefault, setCIsDefault] = useState(false);
+
+  const applyCourierPreset = (presetKey: string) => {
+    setCPreset(presetKey);
+    const preset = SRI_LANKAN_COURIER_PRESETS.find((p) => p.providerKey === presetKey);
+    if (!preset) {
+      setCProviderKey(undefined);
+      return;
+    }
+    setCName(preset.name);
+    setCProviderKey(preset.providerKey);
+    setCPricingMode(preset.pricingMode);
+    setCFlatRate(preset.flatRate);
+    setCColombo(preset.colomboRate);
+    setCSuburbs(preset.suburbsRate);
+    setCOutstation(preset.outstationRate);
+    setCReturnFee(preset.returnFee);
+    setCCodFeePct(preset.codFeePercent);
+    setCTrackingUrl(preset.trackingUrlTemplate);
+  };
+
+  const openAddCourier = () => {
+    setEditingCourierId(null);
+    setCConnectedFromVelo(false);
+    setCIsDefault(couriers.length === 0);
+    // Pick first preset not already added
+    const existingKeys = new Set(
+      couriers.map((c) => normalizeCourierKey(c.providerKey || c.name))
+    );
+    const nextPreset =
+      SRI_LANKAN_COURIER_PRESETS.find((p) => !existingKeys.has(p.providerKey)) ||
+      SRI_LANKAN_COURIER_PRESETS[0];
+    applyCourierPreset(nextPreset.providerKey);
+    setCourierOpen(true);
+  };
+
+  const openEditCourier = (c: CourierPartner) => {
+    const isFlat =
+      c.pricingMode === "flat" ||
+      (c.pricingMode !== "zone" &&
+        c.colomboRate === c.outstationRate &&
+        c.colomboRate === c.suburbsRate);
+    setEditingCourierId(c.id);
+    setCPreset(c.providerKey || "custom");
+    setCName(c.name);
+    setCProviderKey(c.providerKey);
+    setCPricingMode(isFlat ? "flat" : "zone");
+    setCFlatRate(c.flatRate ?? c.colomboRate);
+    setCColombo(c.colomboRate);
+    setCSuburbs(c.suburbsRate);
+    setCOutstation(c.outstationRate);
+    setCReturnFee(c.returnFee ?? (isFlat ? (c.flatRate ?? c.colomboRate) : c.suburbsRate));
+    setCCodFeePct(c.codFeePercent ?? 0);
+    setCTrackingUrl(c.trackingUrlTemplate || "");
+    setCConnectedFromVelo(Boolean(c.connectedFromVelo));
+    setCIsDefault(Boolean(c.isDefault));
+    setCourierOpen(true);
+  };
+
+  const handleSaveCourier = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanFlat = Math.max(0, Number(cFlatRate) || 0);
+    const cleanColombo = cPricingMode === "flat" ? cleanFlat : Math.max(0, Number(cColombo) || 0);
+    const cleanSuburbs = cPricingMode === "flat" ? cleanFlat : Math.max(0, Number(cSuburbs) || 0);
+    const cleanOutstation = cPricingMode === "flat" ? cleanFlat : Math.max(0, Number(cOutstation) || 0);
+    const cleanReturn = Math.max(0, Number(cReturnFee) || 0);
+    const cleanCodPct = Math.max(0, Number(cCodFeePct) || 0);
+
+    const payload: Omit<CourierPartner, "id"> = {
+      providerKey: cProviderKey || normalizeCourierKey(cName) || undefined,
+      name: cName.trim(),
+      pricingMode: cPricingMode,
+      flatRate: cleanFlat,
+      colomboRate: cleanColombo,
+      suburbsRate: cleanSuburbs,
+      outstationRate: cleanOutstation,
+      returnFee: cleanReturn,
+      codFeePercent: cleanCodPct,
+      trackingUrlTemplate: cTrackingUrl.trim() || "https://track.lk/{tracking}",
+      active: true,
+      connectedFromVelo: cConnectedFromVelo,
+      isDefault: cIsDefault,
+    };
+
+    if (editingCourierId) {
+      updateCourier({ id: editingCourierId, ...payload });
+    } else {
+      addCourier(payload);
+    }
+    setCourierOpen(false);
+    setEditingCourierId(null);
+  };
 
   const handleConnectVelo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -547,39 +656,133 @@ function SettingsContent() {
       {/* TAB 5: COURIER PARTNERS & RATE CARDS */}
       {tab === "couriers" && (
         <div className="velo-card p-5 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-[#0F172A]">Sri Lankan Courier Partners &amp; Delivery Rate Cards</h3>
-              <p className="text-xs text-[#64748B]">Colombo vs Suburbs vs Outstation rates and COD fee %</p>
+              <h3 className="text-base font-semibold text-[#0F172A]">
+                Connected Couriers &amp; Delivery Rate Cards
+              </h3>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Shows couriers connected to your Velo.ai business (or added manually). Orders using these couriers automatically pull their exact delivery &amp; RTO cost into Profit &amp; Loss.
+              </p>
             </div>
-            <Button variant="primary" size="sm" onClick={() => setCourierOpen(true)}>
+            <Button variant="primary" size="sm" onClick={openAddCourier}>
               <Plus className="w-3.5 h-3.5" /> Add Courier
             </Button>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm min-w-[680px]">
-              <thead>
-                <tr className="border-b border-[#EEF2F7] text-[11px] font-semibold text-[#94A3B8] uppercase">
-                  <th className="py-2.5 px-3">Courier Partner</th>
-                  <th className="py-2.5 px-3 text-right">Colombo</th>
-                  <th className="py-2.5 px-3 text-right">Suburbs</th>
-                  <th className="py-2.5 px-3 text-right">Outstation</th>
-                  <th className="py-2.5 px-3 text-right">COD Fee %</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F1F5F9]">
-                {couriers.map((c) => (
-                  <tr key={c.id}>
-                    <td className="py-3 px-3 font-semibold text-[#0F172A]">{c.name}</td>
-                    <td className="py-3 px-3 text-right tabular-nums">{formatLKR(c.colomboRate)}</td>
-                    <td className="py-3 px-3 text-right tabular-nums">{formatLKR(c.suburbsRate)}</td>
-                    <td className="py-3 px-3 text-right tabular-nums">{formatLKR(c.outstationRate)}</td>
-                    <td className="py-3 px-3 text-right tabular-nums font-medium">{c.codFeePercent}%</td>
+
+          {couriers.length === 0 ? (
+            <div className="p-10 rounded-2xl bg-[#F8FAFC] border border-dashed border-[#CBD5E1] text-center space-y-3">
+              <div className="h-11 w-11 rounded-2xl bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center mx-auto">
+                <Truck className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-semibold text-[#0F172A]">No Couriers Connected Yet</h4>
+                <p className="text-xs text-[#64748B] max-w-md mx-auto">
+                  Connect a courier in Velo.ai or add one manually here (e.g. Royal Express Rs 425 flat islandwide, IslandXpress, Koombiyo) so Velo OMS calculates exact delivery costs in your Profit &amp; Loss.
+                </p>
+              </div>
+              <Button variant="primary" size="sm" onClick={openAddCourier}>
+                <Plus className="w-3.5 h-3.5" /> Add First Courier Rate Card
+              </Button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm min-w-[780px]">
+                <thead>
+                  <tr className="border-b border-[#EEF2F7] text-[11px] font-semibold text-[#94A3B8] uppercase">
+                    <th className="py-2.5 px-3">Courier Partner</th>
+                    <th className="py-2.5 px-3">Pricing Mode</th>
+                    <th className="py-2.5 px-3 text-right">Delivery Rate(s)</th>
+                    <th className="py-2.5 px-3 text-right">Return / RTO Fee</th>
+                    <th className="py-2.5 px-3 text-right">COD Fee %</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#F1F5F9]">
+                  {couriers.map((c) => {
+                    const isFlat =
+                      c.pricingMode === "flat" ||
+                      (c.pricingMode !== "zone" &&
+                        c.colomboRate === c.outstationRate &&
+                        c.colomboRate === c.suburbsRate);
+                    const flatVal = c.flatRate ?? c.colomboRate;
+                    const rtoVal = c.returnFee ?? (isFlat ? flatVal : c.suburbsRate);
+                    return (
+                      <tr key={c.id} className="hover:bg-[#F8FAFC]">
+                        <td className="py-3.5 px-3">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-[#0F172A]">{c.name}</span>
+                            {c.connectedFromVelo ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]">
+                                Connected • Velo.ai
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]">
+                                Manual Card
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <span
+                            className={cn(
+                              "px-2.5 py-0.5 rounded-full text-[11px] font-semibold",
+                              isFlat
+                                ? "bg-[#EFF6FF] text-[#1D4ED8]"
+                                : "bg-[#FFFBEB] text-[#B45309]"
+                            )}
+                          >
+                            {isFlat ? "Flat Islandwide" : "Zone-Based"}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-3 text-right tabular-nums">
+                          {isFlat ? (
+                            <span className="font-bold text-[#0F172A]">{formatLKR(flatVal)}</span>
+                          ) : (
+                            <div className="text-xs space-y-0.5">
+                              <div>
+                                <span className="text-[#64748B]">Colombo:</span>{" "}
+                                <strong className="text-[#0F172A]">{formatLKR(c.colomboRate)}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[#64748B]">Suburbs:</span>{" "}
+                                <strong className="text-[#0F172A]">{formatLKR(c.suburbsRate)}</strong>
+                              </div>
+                              <div>
+                                <span className="text-[#64748B]">Outstation:</span>{" "}
+                                <strong className="text-[#0F172A]">{formatLKR(c.outstationRate)}</strong>
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-right tabular-nums font-medium text-[#DC2626]">
+                          {formatLKR(rtoVal)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right tabular-nums font-medium text-[#475569]">
+                          {c.codFeePercent}%
+                        </td>
+                        <td className="py-3.5 px-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button variant="secondary" size="sm" onClick={() => openEditCourier(c)}>
+                              <Pencil className="w-3.5 h-3.5" /> Edit
+                            </Button>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => deleteCourier(c.id)}
+                              title="Remove courier rate card"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -679,39 +882,181 @@ function SettingsContent() {
         </form>
       </Modal>
 
-      {/* Add Courier Modal */}
-      <Modal open={courierOpen} onClose={() => setCourierOpen(false)} title="Add Courier Partner">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            addCourier({
-              name: cName,
-              colomboRate: Number(cColombo),
-              suburbsRate: Number(cColombo) + 50,
-              outstationRate: Number(cOutstation),
-              codFeePercent: 1.5,
-              trackingUrlTemplate: "https://track.lk/{tracking}",
-              active: true,
-            });
-            setCourierOpen(false);
-            setCName("");
-          }}
-          className="space-y-3"
-        >
-          <Input required value={cName} onChange={(e) => setCName(e.target.value)} placeholder="Courier Name (e.g. Citypak / Pronto)" />
-          <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-[#475569]">
-              Colombo Rate (LKR)
-              <Input type="number" value={cColombo} onChange={(e) => setCColombo(Number(e.target.value))} className="mt-1" />
+      {/* Add / Edit Courier Rate Card Modal */}
+      <Modal
+        open={courierOpen}
+        onClose={() => {
+          setCourierOpen(false);
+          setEditingCourierId(null);
+        }}
+        title={editingCourierId ? `Edit Rate Card — ${cName}` : "Add Courier Rate Card"}
+        subtitle="Rates configured here are used automatically to calculate actual Delivery Cost & RTO Loss in Profit & Loss"
+      >
+        <form onSubmit={handleSaveCourier} className="space-y-4">
+          {!editingCourierId && (
+            <label className="block text-xs font-medium text-[#475569]">
+              Sri Lankan Courier Preset (Auto-fills standard flat/zone rates)
+              <Select
+                value={cPreset}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "custom") {
+                    setCPreset("custom");
+                    setCProviderKey(undefined);
+                    setCName("");
+                  } else {
+                    applyCourierPreset(val);
+                  }
+                }}
+                className="mt-1"
+              >
+                {SRI_LANKAN_COURIER_PRESETS.map((p) => (
+                  <option key={p.providerKey} value={p.providerKey}>
+                    {p.name} — {p.rateNote}
+                  </option>
+                ))}
+                <option value="custom">Custom / Other Courier</option>
+              </Select>
             </label>
-            <label className="text-xs text-[#475569]">
-              Outstation Rate (LKR)
-              <Input type="number" value={cOutstation} onChange={(e) => setCOutstation(Number(e.target.value))} className="mt-1" />
+          )}
+
+          <label className="block text-xs font-medium text-[#475569]">
+            Courier Name *
+            <Input
+              required
+              value={cName}
+              onChange={(e) => setCName(e.target.value)}
+              className="mt-1"
+              placeholder="e.g. Royal Express, IslandXpress, Koombiyo"
+            />
+          </label>
+
+          {/* Pricing Mode Switcher */}
+          <div>
+            <div className="text-xs font-medium text-[#475569] mb-1.5">Pricing Structure</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setCPricingMode("flat")}
+                className={cn(
+                  "px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer transition-colors",
+                  cPricingMode === "flat"
+                    ? "bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]"
+                    : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
+                )}
+              >
+                <div>Flat Islandwide Rate</div>
+                <div className="text-[10px] font-normal opacity-80 mt-0.5">
+                  Same charge everywhere (e.g. Rs 425)
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCPricingMode("zone")}
+                className={cn(
+                  "px-3 py-2.5 rounded-xl border text-xs font-semibold text-left cursor-pointer transition-colors",
+                  cPricingMode === "zone"
+                    ? "bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]"
+                    : "bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]"
+                )}
+              >
+                <div>Zone-Based Rates</div>
+                <div className="text-[10px] font-normal opacity-80 mt-0.5">
+                  Colombo / Suburbs / Outstation
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {cPricingMode === "flat" ? (
+            <label className="block text-xs font-medium text-[#475569]">
+              Flat Islandwide Delivery Rate (LKR) *
+              <Input
+                type="number"
+                min={0}
+                required
+                value={cFlatRate}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setCFlatRate(val);
+                  if (!editingCourierId) setCReturnFee(val);
+                }}
+                className="mt-1"
+              />
+            </label>
+          ) : (
+            <div className="grid grid-cols-3 gap-3">
+              <label className="text-xs font-medium text-[#475569]">
+                Colombo (LKR)
+                <Input
+                  type="number"
+                  min={0}
+                  value={cColombo}
+                  onChange={(e) => setCColombo(Number(e.target.value))}
+                  className="mt-1"
+                />
+              </label>
+              <label className="text-xs font-medium text-[#475569]">
+                Suburbs (LKR)
+                <Input
+                  type="number"
+                  min={0}
+                  value={cSuburbs}
+                  onChange={(e) => setCSuburbs(Number(e.target.value))}
+                  className="mt-1"
+                />
+              </label>
+              <label className="text-xs font-medium text-[#475569]">
+                Outstation (LKR)
+                <Input
+                  type="number"
+                  min={0}
+                  value={cOutstation}
+                  onChange={(e) => setCOutstation(Number(e.target.value))}
+                  className="mt-1"
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-medium text-[#475569]">
+              Return / RTO Courier Fee (LKR)
+              <Input
+                type="number"
+                min={0}
+                value={cReturnFee}
+                onChange={(e) => setCReturnFee(Number(e.target.value))}
+                className="mt-1"
+              />
+            </label>
+            <label className="text-xs font-medium text-[#475569]">
+              Extra COD Handling Fee (%)
+              <Input
+                type="number"
+                min={0}
+                step="0.1"
+                value={cCodFeePct}
+                onChange={(e) => setCCodFeePct(Number(e.target.value))}
+                className="mt-1"
+              />
             </label>
           </div>
+
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setCourierOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">Save Courier</Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setCourierOpen(false);
+                setEditingCourierId(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary">
+              {editingCourierId ? "Save Rate Card & Recalculate P&L" : "Add Rate Card"}
+            </Button>
           </div>
         </form>
       </Modal>

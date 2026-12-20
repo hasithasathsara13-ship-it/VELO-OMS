@@ -6,7 +6,10 @@ import { useOMS } from "@/lib/store";
 import { formatLKR, formatSLDate, todaySLISO, toSLDateISO } from "@/lib/format";
 import { Input, Modal } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
-import { summarizeOrderFinancials } from "@/lib/velo-live/order-status";
+import {
+  resolveOrderCourierCost,
+  summarizeOrderFinancials,
+} from "@/lib/velo-live/order-status";
 
 type ReportRow = Record<string, string | number>;
 
@@ -67,7 +70,7 @@ const REPORT_GROUPS: { category: string; items: ReportDef[] }[] = [
 ];
 
 export default function ReportsPage() {
-  const { orders, products, customers, suppliers, grns, expenses, otherIncome, customerReturns, notify } = useOMS();
+  const { orders, products, customers, couriers, suppliers, grns, expenses, otherIncome, customerReturns, notify } = useOMS();
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [preview, setPreview] = useState<{ title: string; rows: ReportRow[] } | null>(null);
@@ -132,7 +135,7 @@ export default function ReportsPage() {
           "Amount (LKR)": e.amount,
         }));
       case "pnl": {
-        const fin = summarizeOrderFinancials(scopedOrders);
+        const fin = summarizeOrderFinancials(scopedOrders, couriers);
         const exp = scopedExpenses.reduce((s, e) => s + e.amount, 0);
         const inc = scopedOtherIncome.reduce((s, i) => s + i.amount, 0);
         const gross = fin.deliveredRevenue - fin.deliveredProductCost - fin.deliveredDeliveryCost - fin.returnShippingLoss;
@@ -219,7 +222,7 @@ export default function ReportsPage() {
             Phone: o.customerPhone,
             Product: o.items.map((i) => `${i.productName} x${i.quantity}`).join(", "),
             "Deducted Total": o.total,
-            "Courier Loss": o.deliveryFee || 350,
+            "Courier Loss": resolveOrderCourierCost(o, couriers).returnCharge,
             Courier: o.courierPartner,
             Reason: o.notes || "Courier RTO / Returned",
           })),

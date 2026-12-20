@@ -79,17 +79,6 @@ export const INITIAL_VELO_INTEGRATION: VeloIntegrationState = {
   logs: [],
 };
 
-// Official Sri Lankan Courier Partner Registry (matches Velo.ai courierProviders.ts)
-export const INITIAL_COURIERS: CourierPartner[] = [
-  { id: "cr-koombiyo", name: "Koombiyo", colomboRate: 280, suburbsRate: 340, outstationRate: 400, codFeePercent: 1.25, trackingUrlTemplate: "https://koombiyodelivery.lk/track?id={tracking}", active: true },
-  { id: "cr-royal", name: "Royal Express", colomboRate: 300, suburbsRate: 350, outstationRate: 420, codFeePercent: 1.5, trackingUrlTemplate: "https://royalexpress.lk/tracking?waybill={tracking}", active: true },
-  { id: "cr-island", name: "IslandXpress", colomboRate: 300, suburbsRate: 350, outstationRate: 420, codFeePercent: 1.5, trackingUrlTemplate: "https://www.islandxpress.lk/tracking.html?trackingNo={tracking}", active: true },
-  { id: "cr-citypak", name: "Citypak", colomboRate: 300, suburbsRate: 350, outstationRate: 420, codFeePercent: 1.5, trackingUrlTemplate: "https://citypak.lk/track?waybill={tracking}", active: true },
-  { id: "cr-domex", name: "Domex", colomboRate: 300, suburbsRate: 350, outstationRate: 420, codFeePercent: 1.5, trackingUrlTemplate: "https://domex.lk/Track.php?waybill={tracking}", active: true },
-  { id: "cr-promptxp", name: "Prompt Xpress", colomboRate: 320, suburbsRate: 360, outstationRate: 420, codFeePercent: 1.5, trackingUrlTemplate: "https://www.promptxpress.lk/track/{tracking}", active: true },
-  { id: "cr-pronto", name: "Pronto Lanka", colomboRate: 310, suburbsRate: 360, outstationRate: 420, codFeePercent: 1.5, trackingUrlTemplate: "https://prontolanka.lk/track?waybill={tracking}", active: true },
-  { id: "cr-transexpress", name: "Trans Express", colomboRate: 290, suburbsRate: 340, outstationRate: 380, codFeePercent: 1.5, trackingUrlTemplate: "https://transexpress.lk/track?waybill={tracking}", active: true },
-  { id: "cr-fardar", name: "Fardar Express", colomboRate: 300, suburbsRate: 350, outstationRate: 410, codFeePercent: 1.5, trackingUrlTemplate: "https://fardarexpress.lk/track?waybill={tracking}", active: true },
-  { id: "cr-certis", name: "Certis Lanka", colomboRate: 340, suburbsRate: 390, outstationRate: 450, codFeePercent: 1.5, trackingUrlTemplate: "https://certislanka.com/track?waybill={tracking}", active: true },
-  { id: "cr-slpost", name: "SL Post", colomboRate: 250, suburbsRate: 250, outstationRate: 300, codFeePercent: 1.0, trackingUrlTemplate: "https://slpost.gov.lk/track?barcode={tracking}", active: true },
-];
+// Empty by default: populated strictly from the business's connected Velo.ai couriers
+// or manually added by the merchant in Settings -> Courier Rate Cards.
+export const INITIAL_COURIERS: CourierPartner[] = [];

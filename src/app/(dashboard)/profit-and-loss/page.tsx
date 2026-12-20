@@ -1,10 +1,14 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Plus, Download } from "lucide-react";
+import Link from "next/link";
+import { Plus, Download, Truck } from "lucide-react";
 import { useOMS } from "@/lib/store";
 import { cn, formatLKR, formatSLDate, todaySLISO, toSLDateISO } from "@/lib/format";
-import { summarizeOrderFinancials } from "@/lib/velo-live/order-status";
+import {
+  resolveOrderCourierCost,
+  summarizeOrderFinancials,
+} from "@/lib/velo-live/order-status";
 import { Button, Input, Select } from "@/components/ui/primitives";
 import { downloadExcelSheet } from "@/lib/excel";
 import type { Expense, OtherIncome } from "@/types/oms";
@@ -21,6 +25,7 @@ const PERIOD_TABS = [
 export default function ProfitAndLossPage() {
   const {
     orders,
+    couriers,
     expenses,
     otherIncome,
     bankAccounts,
@@ -103,7 +108,10 @@ export default function ProfitAndLossPage() {
     });
   }, [otherIncome, minIso, maxIso]);
 
-  const financials = useMemo(() => summarizeOrderFinancials(scopedOrders), [scopedOrders]);
+  const financials = useMemo(
+    () => summarizeOrderFinancials(scopedOrders, couriers),
+    [scopedOrders, couriers]
+  );
 
   const summary = useMemo(() => {
     const realizedRevenue =
@@ -178,22 +186,23 @@ export default function ProfitAndLossPage() {
 
     scopedOrders.forEach((o) => {
       const row = touch(o.orderDate);
+      const courierCost = resolveOrderCourierCost(o, couriers);
       row.grossBookings += o.total;
       if (o.status === "Return") {
         row.returnsDeducted += o.total;
-        row.returnShippingLoss += o.deliveryFee > 0 ? o.deliveryFee : 350;
+        row.returnShippingLoss += courierCost.returnCharge;
       } else if (o.status === "Cancelled") {
         row.returnsDeducted += o.total;
       } else if (o.status === "Delivered") {
         row.orderTotal += o.total;
         row.productCost += o.productCost;
-        row.deliveryCost += o.deliveryFee;
+        row.deliveryCost += courierCost.deliveryCharge;
       } else {
         row.inPipeline += o.total;
         if (basis === "active") {
           row.orderTotal += o.total;
           row.productCost += o.productCost;
-          row.deliveryCost += o.deliveryFee;
+          row.deliveryCost += courierCost.deliveryCharge;
         }
       }
     });
@@ -212,7 +221,7 @@ export default function ProfitAndLossPage() {
         const net = gross + r.otherIncome - r.expenses;
         return { ...r, grossProfit: gross, netProfit: net };
       });
-  }, [scopedOrders, basis, scopedOtherIncome, scopedExpenses]);
+  }, [scopedOrders, couriers, basis, scopedOtherIncome, scopedExpenses]);
 
   const handleLogExpense = (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,13 +369,26 @@ export default function ProfitAndLossPage() {
       {/* Breakdown Ledger + Quick Income & Expense Side Panels */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 velo-card p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-[#EEF2F7]">
-            <h2 className="text-base font-semibold text-[#0F172A]">
-              Real-Time P&amp;L Statement (Returns &amp; Cancellations Deducted)
-            </h2>
-            <span className="text-xs text-[#64748B]">
-              {basis === "delivered" ? "Realized Cash Basis" : "Active Pipeline Basis"} • {financials.returnRatePct.toFixed(1)}% RTO
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EEF2F7]">
+            <div>
+              <h2 className="text-base font-semibold text-[#0F172A]">
+                Real-Time P&amp;L Statement (Returns &amp; Cancellations Deducted)
+              </h2>
+              <div className="text-xs text-[#64748B] mt-0.5">
+                {basis === "delivered" ? "Realized Cash Basis" : "Active Pipeline Basis"} •{" "}
+                {financials.returnRatePct.toFixed(1)}% RTO •{" "}
+                {financials.rateCardMatchedOrders > 0
+                  ? `${financials.rateCardMatchedOrders.toLocaleString("en-LK")} orders priced via Courier Rate Cards`
+                  : "Using order delivery charges (add Courier Rate Cards in Settings)"}
+              </div>
+            </div>
+            <Link
+              href="/settings?tab=couriers"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] text-xs font-semibold transition-colors"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              Edit Courier Rates ({couriers.length})
+            </Link>
           </div>
 
           <div className="divide-y divide-[#F1F5F9] text-sm">
