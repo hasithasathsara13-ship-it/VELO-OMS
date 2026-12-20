@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import type {
   BankAccount,
   Branch,
@@ -155,6 +155,7 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
   const [uoms, setUoms] = useState<string[]>(["pcs", "kg", "g", "ml", "box", "pack"]);
   const [loadingLiveData, setLoadingLiveData] = useState(false);
   const [isLiveVeloConnected, setIsLiveVeloConnected] = useState(false);
+  const hydratedOrgIdRef = useRef<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
 
@@ -207,7 +208,7 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
         // Hydrate Courier Rate Cards strictly from connected Velo.ai couriers + any user-edited/custom saved cards
         if (Array.isArray(data.connectedCouriers)) {
           const liveCouriers = data.connectedCouriers as CourierPartner[];
-          let savedCouriers: CourierPartner[] | null = null;
+          let savedCouriers: CourierPartner[] = [];
           let deletedIds: string[] = [];
           try {
             const rawSaved = window.localStorage.getItem(`velo_oms_ledger:${shopId}`);
@@ -217,23 +218,30 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
               if (Array.isArray(parsed.deletedCourierKeys)) deletedIds = parsed.deletedCourierKeys;
             }
           } catch {
-            savedCouriers = null;
+            savedCouriers = [];
           }
 
-          setCouriers(() => {
-            const base = savedCouriers ?? [];
-            const merged = [...base];
+          setCouriers((prev) => {
+            // Merge in-memory state + saved localStorage + freshly detected Velo.ai connected couriers
+            const merged: CourierPartner[] = [];
+            const seen = new Set<string>();
+            const normKey = (c: CourierPartner) =>
+              (c.providerKey || c.name).toLowerCase().replace(/[\s_-]+/g, "");
+
+            for (const item of [...prev, ...savedCouriers]) {
+              const k = normKey(item);
+              if (!k || seen.has(k)) continue;
+              seen.add(k);
+              merged.push(item);
+            }
+
             for (const lc of liveCouriers) {
-              const lcKey = (lc.providerKey || lc.name).toLowerCase().replace(/[\s_-]+/g, "");
-              if (deletedIds.includes(lcKey)) continue;
-              const existingIdx = merged.findIndex(
-                (m) =>
-                  (m.providerKey || m.name).toLowerCase().replace(/[\s_-]+/g, "") === lcKey
-              );
+              const lcKey = normKey(lc);
+              if (!lcKey || deletedIds.includes(lcKey)) continue;
+              const existingIdx = merged.findIndex((m) => normKey(m) === lcKey);
               if (existingIdx === -1) {
                 merged.push(lc);
               } else {
-                // Keep merchant's edited rates, just refresh connectedFromVelo flag
                 merged[existingIdx] = { ...merged[existingIdx], connectedFromVelo: true };
               }
             }
@@ -336,27 +344,48 @@ export function OMSProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined" || !organization.id || organization.id === "org-unlinked") return;
     try {
       const saved = window.localStorage.getItem(`velo_oms_ledger:${organization.id}`);
-      if (!saved) return;
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed.expenses)) setExpenses(parsed.expenses);
-      if (Array.isArray(parsed.otherIncome)) setOtherIncome(parsed.otherIncome);
-      if (Array.isArray(parsed.bankAccounts)) setBankAccounts(parsed.bankAccounts);
-      if (Array.isArray(parsed.suppliers)) setSuppliers(parsed.suppliers);
-      if (Array.isArray(parsed.grns)) setGrns(parsed.grns);
-      if (Array.isArray(parsed.supplierReturns)) setSupplierReturns(parsed.supplierReturns);
-      if (Array.isArray(parsed.customerReturns)) setCustomerReturns(parsed.customerReturns);
-      if (Array.isArray(parsed.calendarEvents)) setCalendarEvents(parsed.calendarEvents);
-      if (Array.isArray(parsed.staff)) setStaff(parsed.staff);
-      if (Array.isArray(parsed.branches) && parsed.branches.length > 0) setBranches(parsed.branches);
-      if (Array.isArray(parsed.couriers)) setCouriers(parsed.couriers);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed.expenses)) setExpenses(parsed.expenses);
+        if (Array.isArray(parsed.otherIncome)) setOtherIncome(parsed.otherIncome);
+        if (Array.isArray(parsed.bankAccounts)) setBankAccounts(parsed.bankAccounts);
+        if (Array.isArray(parsed.suppliers)) setSuppliers(parsed.suppliers);
+        if (Array.isArray(parsed.grns)) setGrns(parsed.grns);
+        if (Array.isArray(parsed.supplierReturns)) setSupplierReturns(parsed.supplierReturns);
+        if (Array.isArray(parsed.customerReturns)) setCustomerReturns(parsed.customerReturns);
+        if (Array.isArray(parsed.calendarEvents)) setCalendarEvents(parsed.calendarEvents);
+        if (Array.isArray(parsed.staff)) setStaff(parsed.staff);
+        if (Array.isArray(parsed.branches) && parsed.branches.length > 0) setBranches(parsed.branches);
+        if (Array.isArray(parsed.couriers) && parsed.couriers.length > 0) {
+          setCouriers((prev) => {
+            const merged = [...(parsed.couriers as CourierPartner[])];
+            for (const p of prev) {
+              const pk = (p.providerKey || p.name).toLowerCase().replace(/[\s_-]+/g, "");
+              if (!merged.some((m) => (m.providerKey || m.name).toLowerCase().replace(/[\s_-]+/g, "") === pk)) {
+                merged.push(p);
+              }
+            }
+            return merged;
+          });
+        }
+      }
     } catch {
       // ignore corrupted storage
+    } finally {
+      hydratedOrgIdRef.current = organization.id;
     }
   }, [organization.id]);
 
-  // Persist OMS ledger & ops tables per organization automatically
+  // Persist OMS ledger & ops tables per organization automatically (only after hydration completes)
   useEffect(() => {
-    if (typeof window === "undefined" || !organization.id || organization.id === "org-unlinked") return;
+    if (
+      typeof window === "undefined" ||
+      !organization.id ||
+      organization.id === "org-unlinked" ||
+      hydratedOrgIdRef.current !== organization.id
+    ) {
+      return;
+    }
     try {
       let existingDeletedKeys: string[] = [];
       try {

@@ -665,9 +665,15 @@ function SettingsContent() {
                 Shows couriers connected to your Velo.ai business (or added manually). Orders using these couriers automatically pull their exact delivery &amp; RTO cost into Profit &amp; Loss.
               </p>
             </div>
-            <Button variant="primary" size="sm" onClick={openAddCourier}>
-              <Plus className="w-3.5 h-3.5" /> Add Courier
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void handleManualSync()} disabled={syncing}>
+                <RefreshCw className={cn("w-3.5 h-3.5", syncing && "animate-spin")} />
+                {syncing ? "Syncing..." : "Sync from Velo.ai"}
+              </Button>
+              <Button variant="primary" size="sm" onClick={openAddCourier}>
+                <Plus className="w-3.5 h-3.5" /> Add Courier
+              </Button>
+            </div>
           </div>
 
           {couriers.length === 0 ? (
@@ -678,7 +684,7 @@ function SettingsContent() {
               <div className="space-y-1">
                 <h4 className="text-sm font-semibold text-[#0F172A]">No Couriers Connected Yet</h4>
                 <p className="text-xs text-[#64748B] max-w-md mx-auto">
-                  Connect a courier in Velo.ai or add one manually here (e.g. Royal Express Rs 425 flat islandwide, IslandXpress, Koombiyo) so Velo OMS calculates exact delivery costs in your Profit &amp; Loss.
+                  Connect a courier in Velo.ai or add one manually here (Royal Express Rs 425 flat, IslandXpress Rs 425 flat, SL Post Rs 280 flat, or Koombiyo zone-based) so Velo OMS calculates exact delivery costs in your Profit &amp; Loss.
                 </p>
               </div>
               <Button variant="primary" size="sm" onClick={openAddCourier}>

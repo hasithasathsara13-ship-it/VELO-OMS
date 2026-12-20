@@ -26,18 +26,18 @@ import type {
 
 /**
  * Extracts ONLY the couriers actually connected on this Velo.ai business
- * (mirrors `parseCourierExtendedSettings` in Velo.ai `lib/courierProviders.ts`).
- * Returns an empty array if the business has not connected any courier yet.
+ * (checks multi-courier `connected_couriers[]`, top-level `courier_provider`,
+ * secondary courier settings, AND distinct courier providers actively used on real orders).
+ * Returns an empty array if the business has no connected couriers yet.
  */
 function extractConnectedCouriersFromBusiness(
-  bizRow: Record<string, unknown> | null
+  bizRow: Record<string, unknown> | null,
+  orderRows: ReadonlyArray<Record<string, unknown>> = []
 ): CourierPartner[] {
-  if (!bizRow) return [];
   const byKey = new Map<string, CourierPartner>();
 
-  const isNoApi = (key: string) => key === "slpost" || key === "manual";
   let parsedTmpl: Record<string, unknown> | null = null;
-  const rawTmpl = bizRow.delivery_message_template;
+  const rawTmpl = bizRow?.delivery_message_template;
   if (typeof rawTmpl === "string" && rawTmpl.trim().startsWith("{")) {
     try {
       const p = JSON.parse(rawTmpl);
@@ -45,6 +45,8 @@ function extractConnectedCouriersFromBusiness(
     } catch {
       parsedTmpl = null;
     }
+  } else if (rawTmpl && typeof rawTmpl === "object") {
+    parsedTmpl = rawTmpl as Record<string, unknown>;
   }
 
   // 1. Multi-courier array inside delivery_message_template JSON
@@ -52,15 +54,10 @@ function extractConnectedCouriersFromBusiness(
     for (const rawEntry of parsedTmpl.connected_couriers) {
       if (!rawEntry || typeof rawEntry !== "object") continue;
       const entry = rawEntry as Record<string, unknown>;
-      const rawId = String(entry.id ?? entry.courier_provider ?? "").trim();
+      const rawId = String(entry.id ?? entry.courier_provider ?? entry.provider ?? "").trim();
       const key = normalizeCourierKey(rawId);
-      if (!key) continue;
-      const apiKey = String(entry.courier_api_key ?? entry.api_key ?? "").trim();
-      const active =
-        typeof entry.active === "boolean"
-          ? entry.active && (isNoApi(key) || Boolean(apiKey))
-          : isNoApi(key) || Boolean(apiKey);
-      if (!active) continue;
+      if (!key || key === "unassigned") continue;
+      if (entry.active === false) continue;
       const customLabel = typeof entry.label === "string" ? entry.label.trim() : undefined;
       byKey.set(
         key,
@@ -71,43 +68,64 @@ function extractConnectedCouriersFromBusiness(
         })
       );
     }
-  } else {
-    // 2. Legacy single top-level courier columns
-    const topProv = String(bizRow.courier_provider ?? "").trim();
-    const topKey = normalizeCourierKey(topProv);
-    const topApiKey = String(bizRow.courier_api_key ?? "").trim();
-    const topActive =
-      bizRow.courier_active !== undefined
-        ? Boolean(bizRow.courier_active) && (Boolean(topApiKey) || isNoApi(topKey))
-        : Boolean(topApiKey);
+  }
 
-    if (topKey && topActive) {
+  // 2. Always check legacy top-level courier columns (even when connected_couriers is empty [])
+  const topProv = String(bizRow?.courier_provider ?? "").trim();
+  const topKey = normalizeCourierKey(topProv);
+  const topApiKey = String(bizRow?.courier_api_key ?? "").trim();
+  const topMerchant = String(bizRow?.courier_merchant_id ?? "").trim();
+  const topConnected =
+    Boolean(topKey) &&
+    topKey !== "unassigned" &&
+    (bizRow?.courier_active === true ||
+      Boolean(topApiKey) ||
+      Boolean(topMerchant) ||
+      (bizRow?.courier_active !== false && Boolean(topProv)));
+
+  if (topConnected && !byKey.has(topKey)) {
+    byKey.set(
+      topKey,
+      buildCourierPartnerFromProvider(topKey, {
+        connectedFromVelo: true,
+        isDefault: byKey.size === 0,
+      })
+    );
+  }
+
+  // 3. Optional secondary manual / SL Post courier toggle
+  if (parsedTmpl && parsedTmpl.secondary_courier_enabled === true) {
+    const secLabel =
+      typeof parsedTmpl.secondary_courier_label === "string" && parsedTmpl.secondary_courier_label.trim()
+        ? parsedTmpl.secondary_courier_label.trim()
+        : "Manual Courier";
+    const secKey = /sl\s*post/i.test(secLabel) ? "slpost" : "manual";
+    if (!byKey.has(secKey)) {
       byKey.set(
-        topKey,
-        buildCourierPartnerFromProvider(topKey, {
+        secKey,
+        buildCourierPartnerFromProvider(secKey, {
+          customLabel: secLabel,
           connectedFromVelo: true,
-          isDefault: true,
+          isDefault: byKey.size === 0,
         })
       );
     }
+  }
 
-    // 3. Optional secondary manual / SL Post courier toggle
-    if (parsedTmpl && parsedTmpl.secondary_courier_enabled === true) {
-      const secLabel =
-        typeof parsedTmpl.secondary_courier_label === "string" && parsedTmpl.secondary_courier_label.trim()
-          ? parsedTmpl.secondary_courier_label.trim()
-          : "Manual Courier";
-      const secKey = /sl\s*post/i.test(secLabel) ? "slpost" : "manual";
-      if (!byKey.has(secKey)) {
-        byKey.set(
-          secKey,
-          buildCourierPartnerFromProvider(secKey, {
-            customLabel: secLabel,
-            connectedFromVelo: true,
-            isDefault: byKey.size === 0,
-          })
-        );
-      }
+  // 4. Also include any distinct courier_provider actually dispatched on this shop's live orders
+  for (const row of orderRows) {
+    const rawOrderCourier = String(row.courier_provider ?? "").trim();
+    if (!rawOrderCourier) continue;
+    const key = normalizeCourierKey(rawOrderCourier);
+    if (!key || key === "unassigned" || key === "custom") continue;
+    if (!byKey.has(key)) {
+      byKey.set(
+        key,
+        buildCourierPartnerFromProvider(key, {
+          connectedFromVelo: true,
+          isDefault: byKey.size === 0,
+        })
+      );
     }
   }
 
@@ -627,7 +645,7 @@ export async function GET() {
       messagesSentThisMonth: msgCount,
     };
 
-    const connectedCouriers = extractConnectedCouriersFromBusiness(bizRow);
+    const connectedCouriers = extractConnectedCouriersFromBusiness(bizRow, allOrderRows);
 
     const res = NextResponse.json({
       connected: true,
